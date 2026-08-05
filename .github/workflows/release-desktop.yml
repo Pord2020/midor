@@ -1,0 +1,122 @@
+# Build + publish Midor desktop on version tags (v0.2.0, …)
+#
+# Secrets (GitHub repo → Settings → Secrets):
+#   TAURI_SIGNING_PRIVATE_KEY  — contents of ~/.tauri/midor.key
+# Optional:
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+#
+# Usage (from this repo root = studio/):
+#   git tag v0.2.0 && git push origin v0.2.0
+
+name: Release Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-13
+            arch: x86_64
+          - os: macos-14
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Build desktop (signed for updater)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MIDOR_DESKTOP: '1'
+        run: npm run tauri:build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: midor-macos-${{ matrix.arch }}
+          path: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
+
+  publish:
+    needs: release-macos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble latest.json
+        run: |
+          set -e
+          VERSION="${GITHUB_REF_NAME#v}"
+          python3 <<'PY'
+          import json, os, pathlib, datetime
+          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base = f"https://github.com/{repo}/releases/download/v{version}"
+          root = pathlib.Path("artifacts")
+          platforms = {}
+          for arch, folder in [("x86_64", "midor-macos-x86_64"), ("aarch64", "midor-macos-aarch64")]:
+              d = root / folder
+              if not d.exists():
+                  continue
+              tars = [t for t in d.rglob("*.app.tar.gz") if not str(t).endswith(".sig")]
+              if not tars:
+                  continue
+              tar = tars[0]
+              sigp = pathlib.Path(str(tar) + ".sig")
+              if not sigp.exists():
+                  sigs = list(d.rglob("*.app.tar.gz.sig"))
+                  sigp = sigs[0] if sigs else None
+              if not sigp or not sigp.exists():
+                  raise SystemExit(f"missing sig for {tar}")
+              platforms[f"darwin-{arch}"] = {
+                  "signature": sigp.read_text().strip(),
+                  "url": f"{base}/{tar.name}",
+              }
+          if not platforms:
+              raise SystemExit("no platforms found in artifacts")
+          manifest = {
+              "version": version,
+              "notes": f"Midor Studio v{version}",
+              "pub_date": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": platforms,
+          }
+          pathlib.Path("latest.json").write_text(json.dumps(manifest, indent=2))
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/**/*.dmg
+            artifacts/**/*.app.tar.gz
+            artifacts/**/*.app.tar.gz.sig
+            latest.json
+          generate_release_notes: true
+          fail_on_unmatched_files: false

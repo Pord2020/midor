@@ -1,0 +1,79 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Midor",
+  "version": "0.1.7",
+  "identifier": "studio.midor.desktop",
+  "build": {
+    "frontendDist": "../public",
+    "devUrl": "http://localhost:3456",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build:desktop"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Midor Studio",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "fullscreen": false,
+        "url": "http://127.0.0.1:3456"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "resources/server": "server"
+    },
+    "externalBin": [
+      "binaries/node"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "dmg": {
+        "appPosition": {
+          "x": 180,
+          "y": 170
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 170
+        },
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        }
+      }
+    },
+    "longDescription": "Midor Studio — interfaz de escritorio para tu Second Brain (Obsidian): Ask, Feed, Rutas y Universo 3D.",
+    "shortDescription": "Second Brain desktop",
+    "category": "Productivity"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIyRTYzMzM5RDNDMDE1QTYKUldTbUZjRFRPVFBtSXBFOWhCT00wK1Z5L2FuWm44LzdndnRnQVlIYjJOanh3dEtlOFBpVkJqZFMK",
+      "endpoints": [
+        "https://github.com/Pord2020/midor/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

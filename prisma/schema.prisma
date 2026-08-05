@@ -1,0 +1,275 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+/// Generic knowledge node indexed from the Second Brain vault (and legacy Siftly imports).
+/// sourceType: concepto | entidad | fuente | moc | insight | twitter | youtube | webpage
+model Bookmark {
+  id              String    @id @default(cuid())
+  sourceId        String    @unique // vault relative path OR tweet/video id
+  sourceType      String    @default("fuente")
+  title           String?
+  content         String? // full markdown body
+  text            String // summary / one-liner / searchable text
+  authorHandle    String? // area slug or original handle
+  authorName      String? // area label or author name
+  tweetCreatedAt  DateTime?
+  importedAt      DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  rawJson         String?
+  semanticTags    String? // JSON string[]
+  entities        String? // JSON
+  enrichedAt      DateTime?
+  enrichmentMeta  String?
+  source          String    @default("vault") // vault | bookmark | like | import
+  repoMeta        String?
+  highlights      String?
+  readingStatus   String? // queue | reading | done
+  queuedAt        DateTime?
+  reminderAt      DateTime?
+  reminderNote    String?
+  // embeddingVec removed 2026-07-09 (ADR-005) — search is FTS5, no vector pipeline
+  threadData      String?
+  learningNote    String?
+  vaultPath       String? // absolute or relative path in Second Brain
+  frontmatter     String? // JSON of YAML frontmatter
+  status          String? // por procesar | procesado | etc.
+  area            String? // canonical domain label
+
+  mediaItems  MediaItem[]
+  categories  BookmarkCategory[]
+  collections BookmarkCollection[]
+  cards       LearningCard[]
+  prereqFrom  PrerequisiteEdge[] @relation("TopicNode")
+  prereqTo    PrerequisiteEdge[] @relation("PrereqNode")
+
+  @@index([authorHandle])
+  @@index([tweetCreatedAt])
+  @@index([enrichedAt])
+  @@index([source])
+  @@index([sourceType])
+  @@index([readingStatus])
+  @@index([reminderAt])
+  @@index([area])
+  @@index([vaultPath])
+}
+
+model Category {
+  id            String             @id @default(cuid())
+  name          String             @unique
+  slug          String             @unique
+  color         String             @default("#6366f1")
+  description   String?
+  isAiGenerated Boolean            @default(false)
+  createdAt     DateTime           @default(now())
+  bookmarks     BookmarkCategory[]
+}
+
+model BookmarkCategory {
+  bookmarkId String
+  categoryId String
+  confidence Float    @default(1.0)
+  bookmark   Bookmark @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([bookmarkId, categoryId])
+}
+
+model MediaItem {
+  id           String   @id @default(cuid())
+  bookmarkId   String
+  type         String
+  url          String
+  thumbnailUrl String?
+  localPath    String?
+  imageTags    String?
+  bookmark     Bookmark @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+
+  @@index([bookmarkId])
+  @@index([url])
+}
+
+model ImportJob {
+  id             String   @id @default(cuid())
+  filename       String
+  status         String   @default("pending")
+  totalCount     Int      @default(0)
+  processedCount Int      @default(0)
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+model Collection {
+  id          String               @id @default(cuid())
+  name        String
+  description String?
+  color       String               @default("#6366f1")
+  emoji       String               @default("📁")
+  createdAt   DateTime             @default(now())
+  bookmarks   BookmarkCollection[]
+  shared      SharedCollection?
+}
+
+model SharedCollection {
+  id           String     @id @default(cuid())
+  collectionId String     @unique
+  slug         String     @unique
+  views        Int        @default(0)
+  createdAt    DateTime   @default(now())
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+}
+
+model Digest {
+  id          String   @id @default(cuid())
+  content     String
+  generatedAt DateTime @default(now())
+  periodStart DateTime
+  periodEnd   DateTime
+}
+
+model BookmarkCollection {
+  bookmarkId   String
+  collectionId String
+  addedAt      DateTime   @default(now())
+  bookmark     Bookmark   @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  @@id([bookmarkId, collectionId])
+  @@index([collectionId])
+}
+
+/// Spaced-repetition / study cards generated from vault concepts.
+model LearningCard {
+  id            String    @id @default(cuid())
+  bookmarkId    String
+  front         String
+  back          String
+  cardType      String    @default("qa") // qa | cloze | explain
+  easeFactor    Float     @default(2.5)
+  intervalDays  Int       @default(0)
+  repetitions   Int       @default(0)
+  dueAt         DateTime  @default(now())
+  lastReviewedAt DateTime?
+  createdAt     DateTime  @default(now())
+  source        String    @default("ai") // ai | manual
+  bookmark      Bookmark  @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+
+  @@index([bookmarkId])
+  @@index([dueAt])
+}
+
+/// Prerequisite graph edges (Marble-style). topic depends on prerequisite.
+model PrerequisiteEdge {
+  id              String   @id @default(cuid())
+  topicId         String
+  prerequisiteId  String
+  strength        String   @default("soft") // hard | soft
+  reason          String?
+  source          String   @default("ai") // ai | manual | vault
+  createdAt       DateTime @default(now())
+  topic           Bookmark @relation("TopicNode", fields: [topicId], references: [id], onDelete: Cascade)
+  prerequisite    Bookmark @relation("PrereqNode", fields: [prerequisiteId], references: [id], onDelete: Cascade)
+
+  @@unique([topicId, prerequisiteId])
+  @@index([topicId])
+  @@index([prerequisiteId])
+}
+
+/// Parsed wikilink graph for mindmap / explore.
+model WikiLink {
+  id         String @id @default(cuid())
+  fromId     String // bookmark id
+  toSlug     String // target note slug (filename without .md)
+  toId       String? // resolved bookmark id if known
+  context    String? // surrounding snippet
+
+  @@unique([fromId, toSlug])
+  @@index([fromId])
+  @@index([toSlug])
+  @@index([toId])
+}
+
+/// Curriculum-style learning unit generated from a vault node (not raw note dump).
+/// Separate from general platform Ask — Q&A lives in CurriculumMessage.
+model LearningCurriculum {
+  id           String   @id @default(cuid())
+  bookmarkId   String   @unique
+  title        String
+  summary      String   // learning objectives / elevator pitch
+  level        String   @default("intermedio") // intro | intermedio | avanzado
+  status       String   @default("ready") // generating | ready | error
+  rawJson      String?  // full structured payload backup
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lessons      LearningLesson[]
+  exercises    LearningExercise[]
+  quizzes      LearningQuizItem[]
+  messages     CurriculumMessage[]
+
+  @@index([status])
+}
+
+model LearningLesson {
+  id            String   @id @default(cuid())
+  curriculumId  String
+  order         Int
+  title         String
+  /// Full teaching content (markdown) — not a 3-line teaser
+  bodyMd        String
+  durationMin   Int      @default(10)
+  curriculum    LearningCurriculum @relation(fields: [curriculumId], references: [id], onDelete: Cascade)
+
+  @@index([curriculumId])
+  @@unique([curriculumId, order])
+}
+
+model LearningExercise {
+  id            String   @id @default(cuid())
+  curriculumId  String
+  order         Int
+  title         String
+  prompt        String
+  solution      String?
+  difficulty    String   @default("medium") // easy | medium | hard
+  curriculum    LearningCurriculum @relation(fields: [curriculumId], references: [id], onDelete: Cascade)
+
+  @@index([curriculumId])
+}
+
+/// Evaluation / self-check questions scoped to this curriculum only.
+model LearningQuizItem {
+  id            String   @id @default(cuid())
+  curriculumId  String
+  order         Int
+  question      String
+  answer        String
+  explanation   String?
+  kind          String   @default("open") // open | mcq
+  choicesJson   String?  // JSON string[] for mcq
+  curriculum    LearningCurriculum @relation(fields: [curriculumId], references: [id], onDelete: Cascade)
+
+  @@index([curriculumId])
+}
+
+/// Q&A chat scoped to a curriculum (distinct from global /ask).
+model CurriculumMessage {
+  id            String   @id @default(cuid())
+  curriculumId  String
+  role          String   // user | assistant
+  content       String
+  createdAt     DateTime @default(now())
+  curriculum    LearningCurriculum @relation(fields: [curriculumId], references: [id], onDelete: Cascade)
+
+  @@index([curriculumId, createdAt])
+}
