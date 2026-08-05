@@ -1,6 +1,100 @@
-*.dmg
-*.zip
-*.app
-node_modules/
-target/
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+/test-results/
+/playwright-report/
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
 .DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files — keep .env.example, ignore actual secrets
+.env
+.env.local
+.env.*.local
+.env.cloudflare
+
+# Gift/build-time API key seed (must never be committed)
+src-tauri/resources/seed-secrets.env
+src-tauri/resources/server/seed-secrets.env
+**/seed-secrets.env
+
+# Local gift/dist packages ready to send
+/dist/
+/gift/
+
+# MarkItDown Python venv (PDF→MD; optional but recommended)
+.venv-markitdown/
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# generated prisma client
+/app/generated/prisma
+
+# Database files — never commit these (contain your private bookmarks)
+prisma/dev.db
+prisma/dev.db-journal
+dev.db
+dev.db-journal
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Promo video tool (local only)
+promo-video/
+
+# Claude Code local settings
+.claude/
+
+# Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/
+# Servidor empaquetado (se regenera con npm run build:desktop)
+src-tauri/resources/server/**
+!src-tauri/resources/server/.gitkeep
+# Node sidecar (se descarga con npm run desktop:fetch-node / build:desktop)
+src-tauri/binaries/node-*
+src-tauri/binaries/*.tar.gz
+src-tauri/binaries/*.version
+!src-tauri/binaries/README.md

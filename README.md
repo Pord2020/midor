@@ -1,38 +1,88 @@
-# Midor
+# Midor Studio 0.1.7
 
-Second Brain desktop para macOS (Apple Silicon / MacBook Neo).
+Interfaz web del **Second Brain** (vault Obsidian). El Markdown es la fuente de verdad; SQLite es solo índice.
 
-## Descargar
+## Módulos
 
-**→ [Midor 0.1.3 arm64 (DMG)](https://github.com/Pord2020/midor/releases/latest/download/Midor_0.1.3_arm64.dmg)**
+| Ruta | Función |
+|------|---------|
+| `/` | Cockpit (Preguntar · Feed · Capturar) |
+| `/ask` | Preguntas con citas a nodos (Anthropic, OpenAI-compatible o xAI) |
+| `/feed` | Feed de estudio (pasar / profundizar) |
+| `/paths` | Rutas de aprendizaje 2D |
+| `/paths/universe` | **Universo 3D** de prerequisitos (Three.js) |
+| `/graph` | Grafo wikilinks |
+| `/nodes/[id]` | Ficha de nodo |
+| `/import` | Capturar URLs + sync vault |
+| `/digest` | Semanario |
+| `/trending` | Tendencias por dominio |
 
-[Todos los releases](https://github.com/Pord2020/midor/releases) · [latest.json (auto-update)](https://github.com/Pord2020/midor/releases/latest/download/latest.json)
-
-### Instalación (primera vez)
-
-1. Descargá el DMG y abrilo  
-2. **INSTALAR-MIDOR.command**  
-3. Si macOS bloquea: **Ajustes → Privacidad y seguridad → Abrir de todos modos**  
-   o: `xattr -cr /Applications/Midor.app && open /Applications/Midor.app`
-
-Grok ya viene configurado.
-
-### Actualizaciones automáticas
-
-A partir de **0.1.3**, la app consulta:
-
-`https://github.com/Pord2020/midor/releases/latest/download/latest.json`
-
-Cuando hay una versión nueva: banner **Midor vX disponible** → **Actualizar** (o Configuración → Actualizaciones).
-
-Para publicar un update (desarrollador):
+## Arranque
 
 ```bash
-cd studio
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/midor.key)"
-MIDOR_SKIP_DESKTOP_BUILD=1 npm run desktop:release -- 0.1.4
+cd /Users/witi/Documents/Midor/studio
+cp .env.example .env.local   # MIDOR_VAULT_PATH + proveedor elegido
+npm install
+npx prisma generate && npx prisma db push
+npx tsx scripts/index-vault.ts
+npm run dev
 ```
 
-### Sync Obsidian
+Para un gateway OpenAI-compatible configura `MIDOR_LLM_PROVIDER`,
+`MIDOR_LLM_BASE_URL`, `MIDOR_LLM_API_KEY` y `MIDOR_LLM_MODEL`. Una configuración
+de entorno explícita tiene prioridad sobre una fila antigua de SQLite. Puedes
+probar catálogo y contrato sin imprimir la key con `npm run llm:probe`.
 
-Capturar → **Sincronizar vault** (ruta en Configuración si no es `~/Documents/Midor/Second Brain`).
+Abre **https://midor.localhost** (Portless; a veces `:1355` si el proxy no usa 443) → **Capturar → Sincronizar vault**.
+
+### Portless (URL estable sin :3000)
+
+```bash
+npm run dev                 # https://midor.localhost  (o :1355)
+# Primera vez en una terminal con sudo (URL limpia sin puerto):
+#   sudo npx portless proxy start --https
+# Alternativa sin sudo (proxy en 1355):
+#   npx portless proxy start --port 1355 --https
+# Safari: npx portless hosts sync
+# Persistente al login: npx portless service install
+```
+
+- Sin proxy (Playwright / debug): `npm run dev:direct` → `http://localhost:3000`
+- Config del nombre: `portless.json` + `"portless": "midor"` en package.json
+
+## Tests
+
+```bash
+npm run test:unit
+npx tsc --noEmit
+npx eslint app components hooks lib scripts proxy.ts instrumentation.ts next.config.ts prisma.config.ts --no-error-on-unmatched-pattern
+npx playwright test tests --reporter=list
+npm run test:stress
+```
+
+## Arquitectura
+
+```
+Second Brain (Markdown SSOT)
+        │ index (purge + FTS)
+        ▼
+   SQLite cache
+        │
+        ▼
+   Midor Studio (Next.js 16) + proveedor AI configurable
+```
+
+## Docs
+
+- `docs/agents/` — roles y stack
+- `docs/backlog/BACKLOG.md` — backlog
+- `docs/adr/` — decisiones
+- `docs/ops/DATABASE.md` — Prisma / db push
+- `docs/audits/2026-08-04-auditoria-integral-v0.1.6.md` — auditoría base, evidencia y backlog
+- `docs/releases/0.1.7.md` — cambios de seguridad, pruebas y procedimiento de publicación
+- `docs/qa/MANUAL-QA.md` — matriz manual, funcional, resiliencia y release gate
+
+## Legacy
+
+Código heredado de Siftly (import X, categorize, mindmap, extension) **no se promociona**.
+Rutas legacy redirigen a equivalentes Midor. Ver `docs/adr/003-legacy-siftly.md`.

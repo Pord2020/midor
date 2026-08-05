@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Midor desktop: main window + local Next server (127.0.0.1)",
+  "windows": ["main"],
+  "local": true,
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:3456",
+      "http://127.0.0.1:3456/*",
+      "http://localhost:3456",
+      "http://localhost:3456/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "updater:default",
+    "updater:allow-check",
+    "updater:allow-download",
+    "updater:allow-install",
+    "updater:allow-download-and-install",
+    "process:default",
+    "process:allow-restart",
+    "process:allow-exit"
+  ]
+}

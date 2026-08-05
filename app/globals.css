@@ -1,0 +1,1136 @@
+@import "tailwindcss";
+
+/*
+ * Midor · Apple macOS 2026 design language
+ * Liquid glass materials · SF Pro stack · system blue accent
+ */
+
+:root {
+  /* Canvas */
+  --background: #000000;
+  --foreground: #f5f5f7;
+  --apple-bg-elevated: #1c1c1e;
+  --apple-bg-secondary: #2c2c2e;
+  --apple-bg-tertiary: #3a3a3c;
+  --apple-label: #f5f5f7;
+  --apple-label-secondary: rgba(235, 235, 245, 0.6);
+  --apple-label-tertiary: rgba(235, 235, 245, 0.3);
+  --apple-separator: rgba(84, 84, 88, 0.65);
+  --apple-fill: rgba(120, 120, 128, 0.36);
+  --apple-fill-secondary: rgba(120, 120, 128, 0.32);
+  --apple-blue: #0a84ff;
+  --apple-blue-soft: rgba(10, 132, 255, 0.18);
+  --apple-green: #30d158;
+  --apple-orange: #ff9f0a;
+  --apple-red: #ff453a;
+  --apple-purple: #bf5af2;
+  --apple-indigo: #5e5ce6;
+  --apple-teal: #64d2ff;
+  --apple-yellow: #ffd60a;
+  --apple-pink: #ff375f;
+
+  /* Semantic product roles (Apple-tinted) */
+  --midor-ask: #bf5af2;
+  --midor-ask-strong: #a855f7;
+  --midor-study: #30d158;
+  --midor-study-strong: #28c84a;
+  --midor-capture: #0a84ff;
+  --midor-capture-strong: #0071e3;
+  --midor-radar: #ff9f0a;
+  --midor-radar-strong: #ff9f0a;
+  --midor-surface: rgba(44, 44, 46, 0.72);
+  --midor-border: rgba(255, 255, 255, 0.1);
+  --midor-muted: rgba(235, 235, 245, 0.55);
+
+  /* Domain palette */
+  --midor-domain-0: #5e5ce6;
+  --midor-domain-1: #bf5af2;
+  --midor-domain-2: #ff375f;
+  --midor-domain-3: #ff453a;
+  --midor-domain-4: #ff9f0a;
+  --midor-domain-5: #ffd60a;
+  --midor-domain-6: #30d158;
+  --midor-domain-7: #64d2ff;
+  --midor-domain-8: #0a84ff;
+  --midor-domain-9: #64d2ff;
+  --midor-domain-10: #bf5af2;
+  --midor-domain-11: #30d158;
+  --midor-domain-12: #0a84ff;
+  --midor-domain-13: #8e8e93;
+  --midor-domain-14: #ff375f;
+
+  /* Map zinc → Apple grays so existing Tailwind classes pick up the look */
+  --color-zinc-950: #000000;
+  --color-zinc-900: #1c1c1e;
+  --color-zinc-800: #2c2c2e;
+  --color-zinc-700: #3a3a3c;
+  --color-zinc-600: #636366;
+  --color-zinc-500: #8e8e93;
+  --color-zinc-400: #aeaeb2;
+  --color-zinc-300: #c7c7cc;
+  --color-zinc-200: #d1d1d6;
+  --color-zinc-100: #e5e5ea;
+  --color-zinc-50: #f5f5f7;
+
+  --color-indigo-600: #0071e3;
+  --color-indigo-500: #0a84ff;
+  --color-indigo-400: #409cff;
+  --color-emerald-600: #28c84a;
+  --color-emerald-500: #30d158;
+  --color-emerald-400: #32d74b;
+  --color-violet-600: #a855f7;
+  --color-violet-500: #bf5af2;
+  --color-violet-400: #da8fff;
+  --color-amber-600: #ff9f0a;
+  --color-amber-500: #ff9f0a;
+  --color-amber-400: #ffb340;
+
+  --glass-bg: rgba(255, 255, 255, 0.08);
+  --glass-bg-strong: rgba(28, 28, 30, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-highlight: rgba(255, 255, 255, 0.22);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  --glass-shadow-hover: 0 16px 48px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+
+  /* Spacing scale: 8 / 16 / 24 / 32 / 48 / 64 / 96 */
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-5: 48px;
+  --space-6: 64px;
+  --space-7: 96px;
+  --space-section: clamp(96px, 10vw, 140px);
+
+  /* Radii: 12 sm · 20 card · 28 hero */
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-hero: 28px;
+  --radius-pill: 9999px;
+
+  /* Type — Apple marketing scale */
+  --text-body: 16px;
+  --text-subtitle: clamp(20px, 2.2vw, 24px);
+  --text-h1: clamp(56px, 7vw, 72px);
+  --apple-gray: #86868b;
+
+  /* Capsule nav */
+  --capsule-bg: rgba(20, 20, 20, 0.7);
+  --capsule-pill-active: rgba(255, 255, 255, 0.14);
+  --section-alt: rgba(255, 255, 255, 0.03);
+}
+
+/* Light mode — Apple HIG light materials */
+html.light {
+  --background: #f5f5f7;
+  --foreground: #1d1d1f;
+  --apple-bg-elevated: #ffffff;
+  --apple-bg-secondary: #f5f5f7;
+  --apple-bg-tertiary: #e8e8ed;
+  --apple-label: #1d1d1f;
+  --apple-label-secondary: rgba(60, 60, 67, 0.6);
+  --apple-label-tertiary: rgba(60, 60, 67, 0.3);
+  --apple-separator: rgba(60, 60, 67, 0.18);
+  --apple-fill: rgba(120, 120, 128, 0.16);
+  --apple-fill-secondary: rgba(120, 120, 128, 0.12);
+  --apple-blue: #007aff;
+  --apple-blue-soft: rgba(0, 122, 255, 0.12);
+  --midor-surface: rgba(255, 255, 255, 0.72);
+  --midor-border: rgba(0, 0, 0, 0.08);
+  --midor-muted: rgba(60, 60, 67, 0.55);
+  --midor-capture: #007aff;
+  --midor-capture-strong: #0071e3;
+  --midor-study: #34c759;
+  --midor-ask: #af52de;
+  --midor-radar: #ff9500;
+
+  --color-zinc-950: #f5f5f7;
+  --color-zinc-900: #ffffff;
+  --color-zinc-800: #f2f2f7;
+  --color-zinc-700: #e5e5ea;
+  --color-zinc-600: #8e8e93;
+  --color-zinc-500: #636366;
+  --color-zinc-400: #3a3a3c;
+  --color-zinc-300: #2c2c2e;
+  --color-zinc-200: #1c1c1e;
+  --color-zinc-100: #1d1d1f;
+  --color-zinc-50: #ffffff;
+
+  --color-indigo-600: #0071e3;
+  --color-indigo-500: #007aff;
+  --color-indigo-400: #2997ff;
+  --color-emerald-600: #248a3d;
+  --color-emerald-500: #34c759;
+  --color-emerald-400: #30d158;
+  --color-violet-600: #8944ab;
+  --color-violet-500: #af52de;
+  --color-violet-400: #bf5af2;
+  --color-amber-600: #c93400;
+  --color-amber-500: #ff9500;
+  --color-amber-400: #ff9f0a;
+
+  --glass-bg: rgba(255, 255, 255, 0.6);
+  --glass-bg-strong: rgba(255, 255, 255, 0.82);
+  --glass-border: rgba(0, 0, 0, 0.06);
+  --glass-highlight: rgba(255, 255, 255, 0.9);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.06), 0 1px 0 rgba(255, 255, 255, 0.7) inset;
+  --glass-shadow-hover: 0 20px 50px rgba(0, 0, 0, 0.12), 0 1px 0 rgba(255, 255, 255, 0.85) inset;
+
+  --capsule-bg: rgba(255, 255, 255, 0.7);
+  --capsule-pill-active: rgba(0, 0, 0, 0.08);
+  --section-alt: #f5f5f7;
+  --apple-label-secondary: #86868b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+}
+
+html.light {
+  color-scheme: light;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    'SF Pro Text',
+    'SF Pro Display',
+    'Helvetica Neue',
+    Helvetica,
+    Arial,
+    system-ui,
+    sans-serif;
+  font-feature-settings: 'ss01' on, 'ss02' on;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.01em;
+  position: relative;
+  min-height: 100vh;
+}
+
+/* Ambient wallpaper — soft mesh behind glass UI */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 80% 60% at 10% -10%, rgba(10, 132, 255, 0.22), transparent 55%),
+    radial-gradient(ellipse 70% 50% at 90% 10%, rgba(191, 90, 242, 0.16), transparent 50%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(48, 209, 88, 0.1), transparent 55%),
+    radial-gradient(ellipse 50% 40% at 70% 60%, rgba(100, 210, 255, 0.08), transparent 50%),
+    var(--background);
+}
+
+html.light body::before {
+  background:
+    radial-gradient(ellipse 80% 60% at 10% -10%, rgba(0, 122, 255, 0.14), transparent 55%),
+    radial-gradient(ellipse 70% 50% at 95% 5%, rgba(175, 82, 222, 0.1), transparent 50%),
+    radial-gradient(ellipse 60% 40% at 40% 100%, rgba(52, 199, 89, 0.08), transparent 55%),
+    linear-gradient(180deg, #fbfbfd 0%, #f5f5f7 40%, #eef0f4 100%);
+}
+
+/* ── Liquid glass utilities ───────────────────────────────────────────────── */
+
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.glass-strong {
+  background: var(--glass-bg-strong);
+  backdrop-filter: saturate(200%) blur(40px);
+  -webkit-backdrop-filter: saturate(200%) blur(40px);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.glass-thin {
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: saturate(160%) blur(24px);
+  -webkit-backdrop-filter: saturate(160%) blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-sm);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+}
+
+html.light .glass-thin {
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+/* Cards — glassmorphism (Apple marketing) */
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glass-shadow);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+
+html.light .glass-card {
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.glass-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    transparent 42%,
+    transparent 100%
+  );
+  opacity: 0.65;
+}
+
+/* Hover / press — cards & interactive glass */
+.glass-card.apple-lift:hover,
+a.glass-card:hover,
+button.glass-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+.glass-card.apple-lift:active,
+a.glass-card:active,
+button.glass-card:active {
+  transform: scale(0.97);
+  box-shadow: var(--glass-shadow);
+}
+
+.apple-lift {
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+
+.apple-lift:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+.apple-lift:active {
+  transform: scale(0.97);
+}
+
+.apple-hairline {
+  border-color: var(--apple-separator) !important;
+}
+
+.apple-pill {
+  border-radius: var(--radius-pill);
+}
+
+.apple-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.55rem 1.1rem;
+  border-radius: 980px;
+  font-size: 0.8125rem;
+  font-weight: 590;
+  letter-spacing: -0.01em;
+  transition: transform 0.25s ease, box-shadow 0.25s ease, background 0.2s ease, filter 0.2s ease;
+}
+
+.apple-btn:hover {
+  transform: translateY(-2px) scale(1.02);
+}
+
+.apple-btn:active {
+  transform: scale(0.97);
+}
+
+.apple-btn-primary {
+  background: var(--apple-blue);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(255, 255, 255, 0.12) inset;
+}
+
+.apple-btn-primary:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 24px rgba(10, 132, 255, 0.35);
+}
+
+/* Role-tinted primary pills (study / ask / capture) — same geometry as apple-btn */
+.apple-btn-study {
+  background: var(--apple-green);
+  color: #000;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+.apple-btn-study:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 8px 24px rgba(48, 209, 88, 0.35);
+}
+.apple-btn-ask {
+  background: var(--apple-purple);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.apple-btn-ask:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 24px rgba(191, 90, 242, 0.35);
+}
+
+.apple-lift-sm {
+  transition:
+    transform 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.apple-lift-sm:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--glass-shadow-hover);
+}
+.apple-lift-sm:active {
+  transform: scale(0.98);
+}
+
+.apple-btn-secondary {
+  background: var(--apple-fill);
+  color: var(--apple-label);
+  border: 0.5px solid var(--glass-border);
+}
+
+.apple-btn-secondary:hover {
+  background: var(--apple-fill-secondary);
+}
+
+.apple-kbd {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 0.15rem 0.4rem;
+  border-radius: 6px;
+  background: var(--apple-fill);
+  border: 0.5px solid var(--glass-border);
+  color: var(--apple-label-secondary);
+}
+
+/* ── Layout shell ─────────────────────────────────────────────────────────── */
+
+.midor-main {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.midor-page {
+  padding: var(--space-4) var(--space-2) var(--space-6);
+  max-width: 72rem;
+  margin: 0 auto;
+}
+
+@media (min-width: 768px) {
+  .midor-page {
+    padding: var(--space-5) var(--space-4) var(--space-7);
+  }
+}
+
+/* Home — full-bleed Apple chapter rhythm (no max-width on outer) */
+.home-apple {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.apple-section {
+  padding: var(--space-section) 0;
+  position: relative;
+}
+
+.apple-section--tight {
+  padding: clamp(48px, 6vw, 80px) 0;
+}
+
+.apple-section--alt {
+  background: var(--section-alt);
+}
+
+.apple-section-inner {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 var(--space-2);
+}
+
+@media (min-width: 768px) {
+  .apple-section-inner {
+    padding: 0 var(--space-4);
+  }
+}
+
+/* Typography — app pages (moderate); home uses marketing scale below */
+.midor-title {
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--apple-label);
+}
+
+.midor-subtitle {
+  font-size: 0.9375rem;
+  font-weight: 400;
+  color: var(--apple-label-secondary);
+  letter-spacing: -0.01em;
+  line-height: 1.5;
+}
+
+/* Home hero — Apple marketing scale (56–72 / 20–24 / #86868b) */
+.home-apple .midor-title {
+  font-size: var(--text-h1);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.home-apple .midor-subtitle {
+  font-size: var(--text-subtitle);
+  color: var(--apple-gray);
+  line-height: 1.5;
+  max-width: 36em;
+}
+
+.midor-body {
+  font-size: var(--text-body);
+  line-height: 1.47;
+  letter-spacing: -0.01em;
+  color: var(--apple-label-secondary);
+}
+
+.midor-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--apple-label-tertiary);
+}
+
+.midor-section-heading {
+  font-size: clamp(28px, 3.5vw, 40px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--apple-label);
+}
+
+/* Subpage heroes — same type family as home (scale slightly under marketing H1) */
+.midor-page-hero {
+  margin-bottom: var(--space-5);
+}
+.midor-page-hero .midor-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: var(--space-2);
+}
+.midor-page-hero .midor-title {
+  font-size: clamp(40px, 5.5vw, 56px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  color: var(--apple-label);
+}
+.midor-page-hero .midor-subtitle {
+  margin-top: var(--space-2);
+  font-size: var(--text-subtitle);
+  font-weight: 400;
+  color: var(--apple-gray);
+  letter-spacing: -0.01em;
+  line-height: 1.5;
+  max-width: 36em;
+}
+
+/* Route change entrance (fade + slight rise) */
+.apple-page-enter {
+  animation: apple-page-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes apple-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .apple-page-enter {
+    animation: none;
+  }
+}
+
+/* ── Sidebar nav (capsule indicator + hovers) ─────────────────────────────── */
+
+.midor-sidebar {
+  /* glass-strong applied in markup */
+}
+
+.midor-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  position: relative;
+}
+
+.midor-nav-link {
+  position: relative;
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--apple-label-secondary);
+  transition:
+    color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 250ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 250ms cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: 1;
+  isolation: isolate;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.midor-nav-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 250ms cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: -1;
+  pointer-events: none;
+}
+
+.midor-nav-link:hover:not(.midor-nav-link--active) {
+  color: var(--apple-label);
+  transform: translateX(2px);
+}
+
+.midor-nav-link:hover:not(.midor-nav-link--active)::after {
+  opacity: 0.06;
+}
+
+.midor-nav-link--active {
+  color: var(--apple-blue);
+  font-weight: 590;
+}
+
+.midor-nav-icon,
+.midor-nav-link > svg.midor-nav-icon,
+.midor-nav-link > svg {
+  flex-shrink: 0 !important;
+  flex-grow: 0 !important;
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px;
+  display: block !important;
+  opacity: 0.85;
+  transition: color 150ms ease, opacity 150ms ease;
+  color: inherit;
+}
+
+.midor-nav-link:hover .midor-nav-icon,
+.midor-nav-link--active .midor-nav-icon,
+.midor-nav-link:hover > svg,
+.midor-nav-link--active > svg {
+  opacity: 1;
+}
+
+/* Label stays on the same row as the icon */
+.midor-nav-link > span:not(.midor-nav-pill) {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.25;
+}
+
+.midor-nav-pill {
+  position: absolute !important;
+  inset: 0;
+  border-radius: 12px;
+  background: var(--apple-blue-soft);
+  box-shadow: inset 0 0 0 0.5px rgba(10, 132, 255, 0.28);
+  z-index: -1;
+  pointer-events: none;
+  /* Never participate in flex layout */
+  display: block !important;
+  flex: none !important;
+  width: auto !important;
+  height: auto !important;
+}
+
+html.light .midor-nav-pill {
+  box-shadow: inset 0 0 0 0.5px rgba(0, 122, 255, 0.22);
+}
+
+.midor-nav-group-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 12px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--apple-label-tertiary);
+  border-radius: 8px;
+  transition: color 200ms ease, background 200ms ease;
+}
+
+.midor-nav-group-btn:hover {
+  color: var(--apple-label-secondary);
+  background: var(--apple-fill);
+}
+
+.midor-nav-chevron {
+  transition: transform 350ms cubic-bezier(0.16, 1, 0.3, 1);
+  flex-shrink: 0;
+}
+
+.midor-nav-chevron--open {
+  transform: rotate(180deg);
+}
+
+.midor-nav-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 350ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.midor-nav-collapse--open {
+  grid-template-rows: 1fr;
+}
+
+.midor-nav-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.midor-nav-domain {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--apple-label-secondary);
+  transition:
+    color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 250ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 250ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.midor-nav-domain:hover {
+  color: var(--apple-label);
+  transform: translateX(2px);
+  background: color-mix(in srgb, var(--apple-label) 6%, transparent);
+}
+
+.midor-nav-domain--active {
+  color: var(--apple-label);
+  background: var(--apple-fill);
+}
+
+/* ── Floating capsule nav ─────────────────────────────────────────────────── */
+
+.apple-capsule-wrap {
+  display: flex;
+  justify-content: center;
+  position: sticky;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  z-index: 30;
+  pointer-events: none;
+  margin: 0 auto;
+  padding: 0 var(--space-2);
+}
+
+@media (min-width: 768px) {
+  .apple-capsule-wrap {
+    top: 16px;
+  }
+}
+
+.apple-capsule {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--capsule-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.18),
+    0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+
+html.light .apple-capsule {
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+.apple-capsule-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--apple-label-secondary);
+  transition: color 300ms ease, transform 0.25s ease;
+  white-space: nowrap;
+}
+
+.apple-capsule-pill:hover {
+  color: var(--apple-label);
+}
+
+.apple-capsule-pill:active {
+  transform: scale(0.97);
+}
+
+.apple-capsule-pill--active {
+  color: var(--apple-label);
+  font-weight: 590;
+}
+
+.apple-capsule-pill-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: var(--capsule-pill-active);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  z-index: 0;
+}
+
+html.light .apple-capsule-pill-bg {
+  background: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+/* ── Scroll reveals ───────────────────────────────────────────────────────── */
+
+.apple-reveal {
+  opacity: 0;
+  transform: translateY(24px);
+  transition:
+    opacity 800ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 800ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+.apple-reveal--in {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apple-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+/* ── AI / Premium animated conic border (Apple Intelligence style) ────────── */
+
+.ai-border {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+
+.ai-border::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--ai-angle, 0deg),
+    #0a84ff,
+    #bf5af2,
+    #64d2ff,
+    #30d158,
+    #0a84ff
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: ai-border-spin 4s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ai-border > * {
+  position: relative;
+  z-index: 1;
+}
+
+.ai-border:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+.ai-border:active {
+  transform: scale(0.97);
+}
+
+@property --ai-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes ai-border-spin {
+  to {
+    --ai-angle: 360deg;
+  }
+}
+
+/* Fallback if @property unsupported: rotate pseudo via transform */
+@supports not (background: conic-gradient(from var(--ai-angle), red, blue)) {
+  .ai-border::before {
+    inset: -40%;
+    padding: 0;
+    border-radius: 50%;
+    animation: ai-border-rotate 4s linear infinite;
+    -webkit-mask: none;
+    mask: none;
+    opacity: 0.85;
+    z-index: -1;
+  }
+
+  .ai-border {
+    overflow: hidden;
+  }
+
+  @keyframes ai-border-rotate {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-border::before {
+    animation: none;
+  }
+}
+
+/* ── Bookmark grid ─────────────────────────────────────────────────────────── */
+
+.masonry-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 768px) {
+  .masonry-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 1280px) {
+  .masonry-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.masonry-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Scrollbar — thin macOS-like ──────────────────────────────────────────── */
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+html.light ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+html.light ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.28);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ── Selection ────────────────────────────────────────────────────────────── */
+
+::selection {
+  background: rgba(10, 132, 255, 0.35);
+  color: inherit;
+}
+
+/* ── React Flow ───────────────────────────────────────────────────────────── */
+
+.react-flow__node {
+  border-radius: 14px;
+}
+
+.react-flow__controls {
+  background: var(--glass-bg-strong) !important;
+  backdrop-filter: saturate(180%) blur(24px) !important;
+  -webkit-backdrop-filter: saturate(180%) blur(24px) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  overflow: hidden !important;
+  box-shadow: var(--glass-shadow) !important;
+}
+
+.react-flow__controls-button {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 0.5px solid var(--apple-separator) !important;
+  fill: var(--apple-label-secondary) !important;
+  color: var(--apple-label-secondary) !important;
+  transition: background 0.15s !important;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--apple-fill) !important;
+  fill: var(--apple-label) !important;
+}
+
+.react-flow__minimap {
+  background: var(--glass-bg-strong) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  backdrop-filter: blur(20px) !important;
+}
+
+/* Focus rings — Apple blue */
+:focus-visible {
+  outline: 2px solid var(--apple-blue);
+  outline-offset: 2px;
+}
+
+/* Soft transitions for interactive surfaces */
+a, button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Promote common solid panels toward glass (legacy Tailwind classes) */
+.bg-zinc-900 {
+  background-color: var(--glass-bg-strong) !important;
+  backdrop-filter: saturate(180%) blur(28px);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+}
+
+.bg-zinc-950 {
+  background-color: rgba(0, 0, 0, 0.35) !important;
+}
+
+html.light .bg-zinc-950 {
+  background-color: rgba(245, 245, 247, 0.55) !important;
+}
+
+/* Inputs & textareas — Apple form control feel */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+textarea,
+select {
+  border-radius: 12px;
+  letter-spacing: -0.01em;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--apple-blue-soft);
+}
+
+/* Dialogs / menus soft */
+[data-radix-popper-content-wrapper] {
+  z-index: 60;
+}
+
+/* Skeleton shimmer for loading states */
+@keyframes apple-shimmer {
+  0% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+  100% { opacity: 0.45; }
+}
+
+.apple-shimmer {
+  animation: apple-shimmer 1.4s ease-in-out infinite;
+  background: var(--apple-fill);
+  border-radius: 10px;
+}
