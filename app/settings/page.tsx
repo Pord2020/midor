@@ -855,6 +855,26 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
   const [savedId, setSavedId] = useState<string | null>(null)
   const [savedSecret, setSavedSecret] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [conn, setConn] = useState<{
+    status: string
+    username: string | null
+    name: string | null
+    lastSync: string | null
+    hasClientId: boolean
+    costEstimate7d?: { usdEstimate: number; disclaimer: string; docsUrl: string; reads: number }
+    costEstimate60d?: { usdEstimate: number; reads: number }
+  } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function refreshStatus() {
+    try {
+      const res = await fetch('/api/import/x-oauth/status')
+      const d = await res.json()
+      setConn(d)
+    } catch {
+      /* ignore */
+    }
+  }
 
   useEffect(() => {
     fetch('/api/settings')
@@ -864,7 +884,15 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
         if (d.xOAuthClientSecret) setSavedSecret(d.xOAuthClientSecret as string)
       })
       .catch(() => {})
-  }, [])
+    void refreshStatus()
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('x_oauth') === 'connected') {
+      onToast({ type: 'success', message: 'Cuenta de X conectada' })
+      void refreshStatus()
+    } else if (params.get('x_oauth') === 'error') {
+      onToast({ type: 'error', message: params.get('msg') || 'Error OAuth X' })
+    }
+  }, [onToast])
 
   async function handleSave() {
     if (!clientId.trim()) {
@@ -889,6 +917,7 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
       setClientId('')
       setClientSecret('')
       onToast({ type: 'success', message: 'Credenciales X OAuth guardadas' })
+      void refreshStatus()
     } catch (err) {
       onToast({ type: 'error', message: err instanceof Error ? err.message : 'Error al guardar' })
     } finally {
@@ -916,17 +945,95 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
     }
   }
 
+  async function handleConnect() {
+    setBusy(true)
+    try {
+      const res = await fetch('/api/import/x-oauth/start')
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'No se pudo iniciar OAuth')
+      if (data.url) window.location.href = data.url as string
+    } catch (err) {
+      onToast({ type: 'error', message: err instanceof Error ? err.message : 'Error' })
+      setBusy(false)
+    }
+  }
+
+  async function handleDisconnect() {
+    setBusy(true)
+    try {
+      await fetch('/api/import/x-oauth/status', { method: 'DELETE' })
+      onToast({ type: 'success', message: 'X desconectado' })
+      await refreshStatus()
+    } catch (err) {
+      onToast({ type: 'error', message: err instanceof Error ? err.message : 'Error' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const callbackUrl = typeof window !== 'undefined'
     ? `${window.location.origin}/api/import/x-oauth/callback`
     : '/api/import/x-oauth/callback'
+
+  const statusLabel =
+    conn?.status === 'connected'
+      ? 'Conectado'
+      : conn?.status === 'error'
+        ? 'Error'
+        : conn?.status === 'connecting'
+          ? 'Conectando…'
+          : 'Desconectado'
 
   return (
     <Section
       icon={Shield}
       title="X (Twitter) OAuth 2.0"
-      description="Conecta tu cuenta de X para importar bookmarks usando la API oficial."
+      description="API oficial con PKCE. El sync por cookies auth_token/ct0 está deprecado."
     >
       <div className="space-y-4">
+        <div
+          className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border ${
+            conn?.status === 'connected'
+              ? 'bg-emerald-500/8 border-emerald-500/20'
+              : 'bg-zinc-800/40 border-zinc-700/50'
+          }`}
+        >
+          <div className="text-sm min-w-0">
+            <p className="font-medium text-zinc-200">
+              Estado: <span className="text-zinc-400">{statusLabel}</span>
+            </p>
+            {conn?.status === 'connected' && (
+              <p className="text-xs text-zinc-500 mt-0.5 truncate">
+                @{conn.username}
+                {conn.name ? ` · ${conn.name}` : ''}
+                {conn.lastSync
+                  ? ` · última sync ${new Date(conn.lastSync).toLocaleString('es')}`
+                  : ''}
+              </p>
+            )}
+          </div>
+          {conn?.status === 'connected' ? (
+            <button
+              type="button"
+              onClick={() => void handleDisconnect()}
+              disabled={busy}
+              className="apple-btn apple-btn-secondary text-xs shrink-0"
+            >
+              Desconectar
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleConnect()}
+              disabled={busy || !(savedId || conn?.hasClientId)}
+              className="apple-btn apple-btn-primary text-xs shrink-0 disabled:opacity-40"
+            >
+              {busy ? <Loader2 size={14} className="animate-spin" /> : null}
+              Conectar X
+            </button>
+          )}
+        </div>
+
         {savedId ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-emerald-500/8 border border-emerald-500/20">
@@ -982,15 +1089,32 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
           </div>
         )}
 
+        {conn?.costEstimate7d && (
+          <p className="text-xs text-zinc-500 leading-relaxed">
+            Estimación 7 días: ~{conn.costEstimate7d.reads} lecturas / ~US${conn.costEstimate7d.usdEstimate.toFixed(3)}.
+            Backfill 60 días: ~{conn.costEstimate60d?.reads ?? '—'} lecturas.
+            {' '}{conn.costEstimate7d.disclaimer}{' '}
+            <a href={conn.costEstimate7d.docsUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--apple-blue)] hover:underline">
+              Docs API X
+            </a>
+          </p>
+        )}
+
         <div className="text-xs text-zinc-600 space-y-1">
           <p>
-            Obtén tus credenciales en el{' '}
+            Scopes: <code className="font-mono">bookmark.read tweet.read users.read offline.access</code>
+          </p>
+          <p>
+            Obtén credenciales en el{' '}
             <a href="https://developer.x.com/en/portal/dashboard" target="_blank" rel="noopener noreferrer" className="text-[var(--apple-blue)] hover:underline">
               Portal de Desarrolladores de X
             </a>
           </p>
           <p>
             URL de callback: <code className="bg-zinc-800 px-1.5 py-0.5 rounded font-mono text-zinc-400">{callbackUrl}</code>
+          </p>
+          <p className="text-amber-600/80">
+            El ingreso de cookies auth_token/ct0 y GraphQL interno ya no está soportado (HTTP 410).
           </p>
         </div>
       </div>

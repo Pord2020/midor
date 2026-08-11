@@ -1,31 +1,27 @@
 import { NextResponse } from 'next/server'
-import prisma from '@/lib/db'
-import { syncBookmarks, isSyncing } from '@/lib/x-sync'
 
-/** POST — trigger a manual sync using stored credentials */
+/**
+ * Legacy cookie-based X GraphQL sync — deprecated.
+ * Use OAuth 2.0 PKCE: /api/import/x-oauth/*
+ * Existing imported bookmarks remain intact.
+ */
 export async function POST() {
-  if (isSyncing()) {
-    return NextResponse.json({ error: 'A sync is already in progress' }, { status: 409 })
-  }
+  return NextResponse.json(
+    {
+      error:
+        'El sync por cookies (auth_token/ct0) está deprecado. Conecta X con OAuth 2.0 PKCE en Configuración.',
+      code: 'X_COOKIE_SYNC_DEPRECATED',
+      replacement: {
+        connect: '/api/import/x-oauth/start',
+        status: '/api/import/x-oauth/status',
+        sync: '/api/import/x-oauth/sync',
+        docs: 'docs/ops/X-INTEGRATION.md',
+      },
+    },
+    { status: 410 },
+  )
+}
 
-  try {
-    const [authSetting, ct0Setting] = await Promise.all([
-      prisma.setting.findUnique({ where: { key: 'x_auth_token' } }),
-      prisma.setting.findUnique({ where: { key: 'x_ct0' } }),
-    ])
-
-    if (!authSetting?.value || !ct0Setting?.value) {
-      return NextResponse.json(
-        { error: 'X credentials not configured. Save your auth_token and ct0 first.' },
-        { status: 400 },
-      )
-    }
-
-    const result = await syncBookmarks(authSetting.value, ct0Setting.value)
-    return NextResponse.json(result)
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Sync failed'
-    const status = msg.includes('already in progress') ? 409 : 500
-    return NextResponse.json({ error: msg }, { status })
-  }
+export async function GET() {
+  return POST()
 }

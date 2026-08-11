@@ -13,6 +13,7 @@ import {
   Youtube,
 } from 'lucide-react'
 import VaultSyncPanel from '@/components/vault-sync-panel'
+import XImportPanel from '@/components/x-import-panel'
 
 const DOC_ACCEPT =
   '.pdf,.docx,.pptx,.xlsx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,text/markdown'
@@ -276,6 +277,9 @@ export default function CapturePage() {
       </header>
 
       <VaultSyncPanel />
+      <div className="mt-4">
+        <XImportPanel />
+      </div>
 
       {/* Documentos locales */}
       <div ref={filePanelRef} className="glass-card apple-lift-sm p-5">
