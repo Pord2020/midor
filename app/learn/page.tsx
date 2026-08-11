@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import {
   BookOpen,
   Brain,
@@ -42,6 +43,7 @@ type Today = {
     front: string
     back: string
     bookmark: { id: string; title: string | null } | null
+    overdue?: boolean
   }>
   continuePaths: Array<{
     pathId: string
@@ -51,18 +53,43 @@ type Today = {
     masteryScore: number
     stepsDone: number
     stepsTotal: number
+    needsReinforcement?: boolean
   }>
-  summary: { dueCount: number; pathCount: number; goalCount: number }
+  minutesBudget?: number
+  minutesPlanned?: number
+  emptyGuidance?: string | null
+  summary: {
+    dueCount: number
+    pathCount: number
+    goalCount: number
+    minutesBudget?: number
+    minutesPlanned?: number
+  }
 }
 
 type Seed = { id: string; title: string | null; area: string | null; text: string }
 
+type TaxonomyThread = {
+  id: string
+  title: string
+  area?: string
+  oaIds: string[]
+  reviewStatus: string
+}
+
 export default function LearnCenterPage() {
+  const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [today, setToday] = useState<Today | null>(null)
   const [paths, setPaths] = useState<PathRow[]>([])
   const [goals, setGoals] = useState<Goal[]>([])
-  const [taxonomy, setTaxonomy] = useState<{ available?: boolean; version?: string } | null>(null)
+  const [taxonomy, setTaxonomy] = useState<{
+    available?: boolean
+    version?: string
+    degraded?: boolean
+    error?: string
+    policy?: string
+  } | null>(null)
   const [error, setError] = useState('')
   const [seeds, setSeeds] = useState<Seed[]>([])
   const [showCreate, setShowCreate] = useState(false)
@@ -70,6 +97,12 @@ export default function LearnCenterPage() {
   const [title, setTitle] = useState('')
   const [level, setLevel] = useState('intermedio')
   const [minutes, setMinutes] = useState(25)
+  const [purpose, setPurpose] = useState('understand')
+  const [horizonDays, setHorizonDays] = useState(30)
+  const [freeText, setFreeText] = useState('')
+  const [sourceMode, setSourceMode] = useState<'bookmarks' | 'free_text' | 'taxonomy_thread'>('bookmarks')
+  const [threads, setThreads] = useState<TaxonomyThread[]>([])
+  const [selectedThread, setSelectedThread] = useState('')
   const [selectedSeeds, setSelectedSeeds] = useState<string[]>([])
   const [reviewCard, setReviewCard] = useState<(Today['dueCards'][0]) | null>(null)
   const [showAnswer, setShowAnswer] = useState(false)
@@ -102,48 +135,83 @@ export default function LearnCenterPage() {
   }, [load])
 
   async function createPath() {
-    if (!title.trim() || selectedSeeds.length === 0) {
-      setError('Indica un título y al menos un nodo del Second Brain')
+    if (!title.trim()) {
+      setError('Indica un título para la meta')
+      return
+    }
+    if (sourceMode === 'bookmarks' && selectedSeeds.length === 0) {
+      setError('Elige al menos un nodo del Second Brain, o cambia a texto libre / Taxonomy')
+      return
+    }
+    if (sourceMode === 'free_text' && freeText.trim().length < 3) {
+      setError('Escribe qué quieres aprender (texto libre con al menos unas palabras)')
       return
     }
     setCreating(true)
     setError('')
     try {
-      const gRes = await fetch('/api/learn/goals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: title.trim(),
-          level,
-          minutesPerDay: minutes,
-          seedIds: selectedSeeds,
-        }),
-      })
-      const gData = await gRes.json()
-      if (!gRes.ok) throw new Error(gData.error || 'Error al crear meta')
-
       const pRes = await fetch('/api/learn/center', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'build_path',
-          goalId: gData.goal.id,
-          seedIds: selectedSeeds,
+          action: 'create_goal_and_path',
           title: title.trim(),
+          purpose,
+          horizonDays,
+          sourceMode,
+          freeTextQuery: freeText.trim() || undefined,
+          seedIds: sourceMode === 'bookmarks' ? selectedSeeds : selectedSeeds,
           level,
-          minutesBudget: minutes,
+          minutesPerDay: minutes,
         }),
       })
       const pData = await pRes.json()
-      if (!pRes.ok) throw new Error(pData.error || 'Error al construir ruta')
+      if (!pRes.ok) throw new Error(pData.error || 'Error al crear meta y ruta')
       setShowCreate(false)
       setTitle('')
       setSelectedSeeds([])
+      setFreeText('')
       await load()
+      if (pData.path?.id) {
+        router.push(`/learn/paths/${pData.path.id}`)
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error')
     } finally {
       setCreating(false)
+    }
+  }
+
+  async function openCreate() {
+    setShowCreate(true)
+    try {
+      const res = await fetch('/api/learn/center?view=taxonomy_threads')
+      const data = await res.json()
+      setThreads(data.threads ?? [])
+      if (data.taxonomy) setTaxonomy(data.taxonomy)
+    } catch {
+      /* optional */
+    }
+  }
+
+  async function searchFreeText(q: string) {
+    setFreeText(q)
+    if (q.trim().length < 3) return
+    try {
+      const res = await fetch(
+        `/api/learn/center?view=search_seeds&q=${encodeURIComponent(q.trim())}`,
+      )
+      const data = await res.json()
+      if (data.seeds?.length) {
+        setSeeds((prev) => {
+          const map = new Map(prev.map((s) => [s.id, s]))
+          for (const s of data.seeds as Seed[]) map.set(s.id, s)
+          return [...map.values()]
+        })
+        setSelectedSeeds((data.seeds as Seed[]).map((s) => s.id).slice(0, 8))
+      }
+    } catch {
+      /* */
     }
   }
 
@@ -199,11 +267,11 @@ export default function LearnCenterPage() {
             </button>
             <button
               type="button"
-              onClick={() => setShowCreate(true)}
+              onClick={() => void openCreate()}
               className="apple-btn apple-btn-primary"
             >
               <Plus size={14} />
-              Nueva ruta
+              Nueva meta
             </button>
           </div>
         </header>
@@ -220,14 +288,23 @@ export default function LearnCenterPage() {
             <Clock size={18} />
             Para hoy
           </h2>
-          <div className="grid sm:grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <div className="glass-thin rounded-2xl p-4">
               <p className="text-xs text-[var(--apple-label-tertiary)]">Repaso due</p>
               <p className="text-2xl font-semibold tabular-nums">{today?.summary.dueCount ?? 0}</p>
             </div>
             <div className="glass-thin rounded-2xl p-4">
-              <p className="text-xs text-[var(--apple-label-tertiary)]">Rutas activas</p>
+              <p className="text-xs text-[var(--apple-label-tertiary)]">Rutas hoy</p>
               <p className="text-2xl font-semibold tabular-nums">{today?.summary.pathCount ?? 0}</p>
+            </div>
+            <div className="glass-thin rounded-2xl p-4">
+              <p className="text-xs text-[var(--apple-label-tertiary)]">Minutos plan</p>
+              <p className="text-2xl font-semibold tabular-nums">
+                {today?.minutesPlanned ?? today?.summary.minutesPlanned ?? 0}
+                <span className="text-sm font-normal text-[var(--apple-label-tertiary)]">
+                  /{today?.minutesBudget ?? today?.summary.minutesBudget ?? 25}
+                </span>
+              </p>
             </div>
             <div className="glass-thin rounded-2xl p-4">
               <p className="text-xs text-[var(--apple-label-tertiary)]">Metas</p>
@@ -281,7 +358,8 @@ export default function LearnCenterPage() {
 
           {!today?.continuePaths?.length && !today?.dueCards?.length && (
             <p className="text-sm text-[var(--apple-label-tertiary)]">
-              Nada pendiente. Crea una ruta o genera tarjetas desde un nodo.
+              {today?.emptyGuidance ??
+                'Nada pendiente. Crea una meta o genera tarjetas desde un nodo del Second Brain.'}
             </p>
           )}
         </section>
@@ -344,8 +422,8 @@ export default function LearnCenterPage() {
           <p className="text-xs text-[var(--apple-label-tertiary)] mb-8">
             OS Taxonomy (Currículo Chile):{' '}
             {taxonomy.available
-              ? `disponible · ${taxonomy.version ?? 'ok'} · solo lectura + SHA-256`
-              : 'no montada (opcional)'}
+              ? `disponible · ${taxonomy.version ?? 'ok'} · solo lectura + SHA-256 · ${taxonomy.policy ?? 'derived_not_official'}`
+              : `no disponible — ${taxonomy.error ?? 'opcional; rutas usan grafo personal'}`}
           </p>
         )}
 
@@ -373,7 +451,7 @@ export default function LearnCenterPage() {
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block space-y-1">
-                  <span className="text-xs text-[var(--apple-label-tertiary)]">Nivel</span>
+                  <span className="text-xs text-[var(--apple-label-tertiary)]">Nivel actual</span>
                   <select
                     className="w-full px-3 py-2.5 rounded-xl glass-thin text-sm"
                     value={level}
@@ -395,10 +473,98 @@ export default function LearnCenterPage() {
                     onChange={(e) => setMinutes(Number(e.target.value) || 25)}
                   />
                 </label>
+                <label className="block space-y-1">
+                  <span className="text-xs text-[var(--apple-label-tertiary)]">Propósito</span>
+                  <select
+                    className="w-full px-3 py-2.5 rounded-xl glass-thin text-sm"
+                    value={purpose}
+                    onChange={(e) => setPurpose(e.target.value)}
+                  >
+                    <option value="understand">Entender</option>
+                    <option value="apply">Aplicar</option>
+                    <option value="teach">Enseñar</option>
+                    <option value="explore">Explorar</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs text-[var(--apple-label-tertiary)]">Horizonte (días)</span>
+                  <input
+                    type="number"
+                    min={7}
+                    max={365}
+                    className="w-full px-3 py-2.5 rounded-xl glass-thin text-sm"
+                    value={horizonDays}
+                    onChange={(e) => setHorizonDays(Number(e.target.value) || 30)}
+                  />
+                </label>
               </div>
+              <fieldset className="space-y-2">
+                <legend className="text-xs text-[var(--apple-label-tertiary)]">Origen de la ruta</legend>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ['bookmarks', 'Bookmarks'],
+                      ['free_text', 'Texto libre'],
+                      ['taxonomy_thread', 'Hebra Taxonomy'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`apple-btn text-xs ${sourceMode === id ? 'apple-btn-primary' : 'apple-btn-secondary'}`}
+                      onClick={() => setSourceMode(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              {sourceMode === 'free_text' && (
+                <label className="block space-y-1">
+                  <span className="text-xs text-[var(--apple-label-tertiary)]">
+                    Describe el tema (busca en tu Second Brain)
+                  </span>
+                  <input
+                    className="w-full px-3 py-2.5 rounded-xl glass-thin text-sm"
+                    value={freeText}
+                    onChange={(e) => void searchFreeText(e.target.value)}
+                    placeholder="Ej. sistemas de recuperación aumentada"
+                  />
+                </label>
+              )}
+              {sourceMode === 'taxonomy_thread' && (
+                <div className="space-y-2">
+                  {!taxonomy?.available ? (
+                    <p className="text-xs text-amber-200/90">
+                      OS Taxonomy no disponible. Usa bookmarks o texto libre, o configura{' '}
+                      <code className="text-[10px]">MIDOR_OS_TAXONOMY_PATH</code>.
+                    </p>
+                  ) : (
+                    <label className="block space-y-1">
+                      <span className="text-xs text-[var(--apple-label-tertiary)]">Hebra / progresión</span>
+                      <select
+                        className="w-full px-3 py-2.5 rounded-xl glass-thin text-sm"
+                        value={selectedThread}
+                        onChange={(e) => setSelectedThread(e.target.value)}
+                      >
+                        <option value="">— elegir —</option>
+                        {threads.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.title} ({t.reviewStatus})
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-[var(--apple-label-tertiary)]">
+                        Las hebras Taxonomy son sugerencias; SIMCE/PAES no se convierten en prerrequisitos.
+                        Aún necesitas nodos del vault para material de estudio.
+                      </p>
+                    </label>
+                  )}
+                </div>
+              )}
               <div>
                 <p className="text-xs text-[var(--apple-label-tertiary)] mb-2">
-                  Nodos del Second Brain (máx. 8)
+                  Nodos del Second Brain (máx. 8) — material propio
                 </p>
                 <div className="max-h-48 overflow-y-auto space-y-1">
                   {seeds.map((s) => (
@@ -422,7 +588,7 @@ export default function LearnCenterPage() {
                   ))}
                   {seeds.length === 0 && (
                     <p className="text-xs text-[var(--apple-label-tertiary)]">
-                      No hay conceptos indexados. Sincroniza el vault o elige nodos tras reindexar.
+                      No hay conceptos indexados. Sincroniza el vault o usa texto libre tras reindexar.
                     </p>
                   )}
                 </div>

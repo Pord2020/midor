@@ -27,6 +27,10 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       title?: string
       description?: string
+      purpose?: string
+      horizonDays?: number
+      sourceMode?: 'free_text' | 'bookmarks' | 'taxonomy_thread'
+      freeTextQuery?: string
       level?: string
       minutesPerDay?: number
       seedIds?: string[]
@@ -37,6 +41,10 @@ export async function POST(req: NextRequest) {
     const goal = await createGoal({
       title: body.title,
       description: body.description,
+      purpose: body.purpose,
+      horizonDays: body.horizonDays,
+      sourceMode: body.sourceMode,
+      freeTextQuery: body.freeTextQuery,
       level: body.level,
       minutesPerDay: body.minutesPerDay,
       seedIds: body.seedIds,

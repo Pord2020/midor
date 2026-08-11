@@ -6,10 +6,23 @@ import prisma from '@/lib/db'
 export type ProgressAction =
   | { type: 'open_step'; stepId: string }
   | { type: 'lesson_complete'; stepId: string; lessonsDone: number; lessonsTotal: number }
-  | { type: 'quiz_attempt'; stepId: string; targetId?: string; correct: boolean; response?: string; feedback?: string; quizCorrect?: number; quizTotal?: number }
-  | { type: 'exercise_attempt'; stepId: string; targetId?: string; response?: string }
+  | {
+      type: 'quiz_attempt'
+      stepId: string
+      targetId?: string
+      correct: boolean
+      response?: string
+      feedback?: string
+      quizCorrect?: number
+      quizTotal?: number
+      difficulty?: string
+    }
+  | { type: 'exercise_attempt'; stepId: string; targetId?: string; response?: string; correct?: boolean }
   | { type: 'set_resume'; stepOrder: number; tab?: string }
   | { type: 'master_step'; stepId: string }
+  | { type: 'reflection'; stepId: string; text: string }
+  | { type: 'set_difficulty'; stepId: string; difficulty: 'easy' | 'medium' | 'hard' }
+  | { type: 'application'; stepId: string; response: string }
 
 function evidenceScore(p: {
   lessonsDone: number
@@ -17,12 +30,16 @@ function evidenceScore(p: {
   quizCorrect: number
   quizTotal: number
   status: string
+  hasReflection?: boolean
+  hasApplication?: boolean
 }): number {
   const lessonPart =
-    p.lessonsTotal > 0 ? Math.min(1, p.lessonsDone / p.lessonsTotal) * 0.45 : p.status !== 'not_started' ? 0.15 : 0
+    p.lessonsTotal > 0 ? Math.min(1, p.lessonsDone / p.lessonsTotal) * 0.35 : p.status !== 'not_started' ? 0.1 : 0
   const quizPart =
-    p.quizTotal > 0 ? Math.min(1, p.quizCorrect / p.quizTotal) * 0.55 : 0
-  return Math.min(1, lessonPart + quizPart)
+    p.quizTotal > 0 ? Math.min(1, p.quizCorrect / p.quizTotal) * 0.4 : 0
+  const reflectPart = p.hasReflection ? 0.15 : 0
+  const appPart = p.hasApplication ? 0.1 : 0
+  return Math.min(1, lessonPart + quizPart + reflectPart + appPart)
 }
 
 function deriveStatus(score: number, lessonsDone: number, quizCorrect: number): string {
@@ -63,6 +80,10 @@ async function upsertStepProgress(
     lessonsTotal: number
     quizCorrect: number
     quizTotal: number
+    reflectionText: string
+    lastDifficulty: string
+    errorStreak: number
+    hasApplication: boolean
   }>,
 ) {
   const existing = await prisma.learningStepProgress.findUnique({
@@ -75,6 +96,9 @@ async function upsertStepProgress(
     quizTotal: 0,
     status: 'not_started',
     evidenceScore: 0,
+    reflectionText: null as string | null,
+    lastDifficulty: null as string | null,
+    errorStreak: 0,
   }
   const next = {
     lessonsDone: patch.lessonsDone ?? base.lessonsDone,
@@ -82,21 +106,45 @@ async function upsertStepProgress(
     quizCorrect: patch.quizCorrect ?? base.quizCorrect,
     quizTotal: patch.quizTotal ?? base.quizTotal,
     status: patch.status ?? base.status,
+    reflectionText: patch.reflectionText ?? base.reflectionText,
+    lastDifficulty: patch.lastDifficulty ?? base.lastDifficulty,
+    errorStreak: patch.errorStreak ?? base.errorStreak,
   }
-  const score = evidenceScore(next)
+  const score = evidenceScore({
+    ...next,
+    hasReflection: Boolean(next.reflectionText),
+    hasApplication: patch.hasApplication || next.status === 'mastered',
+  })
   const status = patch.status ?? deriveStatus(score, next.lessonsDone, next.quizCorrect)
 
   if (existing) {
     return prisma.learningStepProgress.update({
       where: { id: existing.id },
-      data: { ...next, evidenceScore: score, status, lastActivityAt: new Date() },
+      data: {
+        lessonsDone: next.lessonsDone,
+        lessonsTotal: next.lessonsTotal,
+        quizCorrect: next.quizCorrect,
+        quizTotal: next.quizTotal,
+        reflectionText: next.reflectionText,
+        lastDifficulty: next.lastDifficulty,
+        errorStreak: next.errorStreak,
+        evidenceScore: score,
+        status,
+        lastActivityAt: new Date(),
+      },
     })
   }
   return prisma.learningStepProgress.create({
     data: {
       enrollmentId,
       stepId,
-      ...next,
+      lessonsDone: next.lessonsDone,
+      lessonsTotal: next.lessonsTotal,
+      quizCorrect: next.quizCorrect,
+      quizTotal: next.quizTotal,
+      reflectionText: next.reflectionText,
+      lastDifficulty: next.lastDifficulty,
+      errorStreak: next.errorStreak,
       evidenceScore: score,
       status,
     },
@@ -119,9 +167,29 @@ async function refreshMastery(enrollmentId: string) {
   return mastery
 }
 
+function buildQuizFeedback(correct: boolean, response?: string, explicit?: string): string {
+  if (explicit) return explicit
+  if (correct) {
+    return 'Correcto. Has recuperado el concepto con evidencia propia, no solo por haber abierto la unidad.'
+  }
+  return [
+    'Incorrecto o incompleto.',
+    response ? `Tu respuesta: «${response.slice(0, 200)}».` : '',
+    'Revisa el material fuente y reintenta. Si fallas de nuevo, se recomendará reforzamiento.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 export async function applyProgress(pathId: string, action: ProgressAction) {
   const enrollment = await getOrCreateEnrollment(pathId)
   const path = await prisma.learningPath.findUnique({ where: { id: pathId } })
+  if (path?.status === 'superseded') {
+    throw new Error('Esta versión de la ruta está obsoleta. Continúa en la versión actual.')
+  }
+
+  let reinforcement: { recommend: boolean; message: string } | null = null
+  let feedback: string | undefined
 
   switch (action.type) {
     case 'open_step': {
@@ -151,6 +219,7 @@ export async function applyProgress(pathId: string, action: ProgressAction) {
       break
     }
     case 'quiz_attempt': {
+      feedback = buildQuizFeedback(action.correct, action.response, action.feedback)
       await prisma.learningAttempt.create({
         data: {
           enrollmentId: enrollment.id,
@@ -159,7 +228,7 @@ export async function applyProgress(pathId: string, action: ProgressAction) {
           targetId: action.targetId ?? null,
           correct: action.correct,
           response: action.response ?? null,
-          feedback: action.feedback ?? null,
+          feedback,
         },
       })
       const prog = await prisma.learningStepProgress.findUnique({
@@ -169,15 +238,25 @@ export async function applyProgress(pathId: string, action: ProgressAction) {
       })
       const quizCorrect = action.quizCorrect ?? (prog?.quizCorrect ?? 0) + (action.correct ? 1 : 0)
       const quizTotal = action.quizTotal ?? (prog?.quizTotal ?? 0) + 1
+      const errorStreak = action.correct ? 0 : (prog?.errorStreak ?? 0) + 1
       await upsertStepProgress(enrollment.id, action.stepId, {
         quizCorrect,
         quizTotal,
+        errorStreak,
+        lastDifficulty: action.difficulty ?? prog?.lastDifficulty ?? undefined,
       })
+      if (errorStreak >= 2) {
+        reinforcement = {
+          recommend: true,
+          message:
+            'Errores reiterados: baja la dificultad, repasa la fuente y genera una tarjeta de repaso antes de avanzar.',
+        }
+      }
       await prisma.learningEvent.create({
         data: {
           pathId,
           kind: 'quiz_attempt',
-          payload: JSON.stringify({ correct: action.correct, stepId: action.stepId }),
+          payload: JSON.stringify({ correct: action.correct, stepId: action.stepId, errorStreak }),
         },
       })
       break
@@ -189,10 +268,56 @@ export async function applyProgress(pathId: string, action: ProgressAction) {
           stepId: action.stepId,
           kind: 'exercise',
           targetId: action.targetId ?? null,
+          correct: action.correct ?? null,
           response: action.response ?? null,
+          feedback: action.correct === false
+            ? 'Aplicación incompleta. Revisa el material y reintenta con un ejemplo propio.'
+            : 'Aplicación registrada.',
         },
       })
-      await upsertStepProgress(enrollment.id, action.stepId, { status: 'in_progress' })
+      await upsertStepProgress(enrollment.id, action.stepId, {
+        status: 'in_progress',
+        hasApplication: true,
+      })
+      break
+    }
+    case 'application': {
+      await prisma.learningAttempt.create({
+        data: {
+          enrollmentId: enrollment.id,
+          stepId: action.stepId,
+          kind: 'exercise',
+          response: action.response,
+          feedback: 'Aplicación registrada como evidencia (no cuenta como dominio completo sin quiz).',
+        },
+      })
+      await upsertStepProgress(enrollment.id, action.stepId, {
+        status: 'in_progress',
+        hasApplication: true,
+      })
+      break
+    }
+    case 'reflection': {
+      const text = action.text.trim()
+      if (text.length < 8) {
+        throw new Error('La reflexión debe tener al menos unas pocas palabras (evidencia de pensamiento).')
+      }
+      await upsertStepProgress(enrollment.id, action.stepId, {
+        reflectionText: text.slice(0, 4000),
+      })
+      await prisma.learningEvent.create({
+        data: {
+          pathId,
+          kind: 'reflection',
+          payload: JSON.stringify({ stepId: action.stepId, len: text.length }),
+        },
+      })
+      break
+    }
+    case 'set_difficulty': {
+      await upsertStepProgress(enrollment.id, action.stepId, {
+        lastDifficulty: action.difficulty,
+      })
       break
     }
     case 'set_resume': {
@@ -220,6 +345,7 @@ export async function applyProgress(pathId: string, action: ProgressAction) {
         quizCorrect: 1,
         quizTotal: 1,
         status: 'mastered',
+        hasApplication: true,
       })
       break
     }
@@ -233,6 +359,8 @@ export async function applyProgress(pathId: string, action: ProgressAction) {
     }),
     mastery,
     pathStatus: path?.status,
+    feedback,
+    reinforcement,
   }
 }
 
@@ -246,5 +374,9 @@ export async function getResumeState(pathId: string) {
       },
     },
   })
-  return { enrollment, resumeStep: step }
+  return {
+    enrollment,
+    resumeStep: step,
+    lastUnitTab: enrollment.lastUnitTab,
+  }
 }

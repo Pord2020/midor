@@ -357,6 +357,13 @@ model LearningGoal {
   id            String   @id @default(cuid())
   title         String
   description   String?
+  /// Purpose: apply | understand | teach | explore
+  purpose       String?
+  /// Planning horizon in days (e.g. 14, 30, 90)
+  horizonDays   Int?
+  /// free_text | bookmarks | taxonomy_thread
+  sourceMode    String?
+  freeTextQuery String?
   level         String   @default("intermedio") // intro | intermedio | avanzado
   minutesPerDay Int      @default(25)
   status        String   @default("active") // active | completed | archived
@@ -382,6 +389,8 @@ model LearningPath {
   minutesBudget Int?
   vaultPath     String?
   rawJson       String?
+  /// Provenance of steps: own_content | taxonomy | ai | mixed
+  provenanceJson String?
   errorMessage  String?
   provider      String?
   model         String?
@@ -452,6 +461,12 @@ model LearningStepProgress {
   quizCorrect    Int      @default(0)
   quizTotal      Int      @default(0)
   evidenceScore  Float    @default(0) // 0..1 weighted evidence
+  /// open reflection after unit (not page view)
+  reflectionText String?
+  /// easy | medium | hard — last self-reported or system-adjusted difficulty
+  lastDifficulty String?
+  /// consecutive incorrect quiz/exercise streak (for reinforcement)
+  errorStreak    Int      @default(0)
   lastActivityAt DateTime @default(now())
   enrollment     LearningEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   step           LearningPathStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
