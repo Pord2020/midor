@@ -12,13 +12,18 @@ import { parseEntities } from '@/lib/resource'
 
 export type WeeklySection =
   | 'portada'
-  | 'lo_nuevo'
+  | 'panorama'
   | 'ideas_conectadas'
+  | 'explicacion_profunda'
+  | 'debate'
+  | 'que_practicar'
+  | 'archivo'
+  /** legacy aliases kept for older editions */
+  | 'lo_nuevo'
   | 'herramientas'
   | 'aprender'
-  | 'archivo'
 
-function isoWeekKey(d = new Date()): { weekKey: string; periodStart: Date; periodEnd: Date } {
+export function isoWeekKeyFromDate(d = new Date()): { weekKey: string; periodStart: Date; periodEnd: Date } {
   const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))
   const dayNum = date.getUTCDay() || 7
   date.setUTCDate(date.getUTCDate() + 4 - dayNum)
@@ -33,6 +38,11 @@ function isoWeekKey(d = new Date()): { weekKey: string; periodStart: Date; perio
   periodStart.setDate(periodStart.getDate() - 6)
   periodStart.setHours(0, 0, 0, 0)
   return { weekKey, periodStart, periodEnd }
+}
+
+/** @deprecated use isoWeekKeyFromDate */
+function isoWeekKey(d = new Date()) {
+  return isoWeekKeyFromDate(d)
 }
 
 function scoreNode(n: {
@@ -63,10 +73,26 @@ type ArticleDraft = {
   questions: string[]
   sourceIds: string[]
   provenance: {
-    claims: Array<{ text: string; bookmarkId: string; kind: 'source' | 'synthesis' | 'interpretation' }>
+    claims: Array<{
+      text: string
+      bookmarkId: string
+      kind: 'source' | 'synthesis' | 'recommendation' | 'interpretation'
+    }>
   }
+  estimatedMin?: number
 }
 
+const EDITORIAL_SECTIONS: WeeklySection[] = [
+  'portada',
+  'panorama',
+  'ideas_conectadas',
+  'explicacion_profunda',
+  'debate',
+  'que_practicar',
+  'archivo',
+]
+
+/** Deterministic newspaper when no LLM — useful and declared degraded. */
 function fallbackArticles(
   picked: Array<{
     id: string
@@ -78,86 +104,259 @@ function fallbackArticles(
     authorName: string | null
   }>,
   weekKey: string,
-): { headline: string; lede: string; articles: ArticleDraft[] } {
+): { headline: string; lede: string; articles: ArticleDraft[]; degraded: true; mode: 'deterministic' } {
   const headline = picked[0]?.title
     ? `${picked[0].title}`
     : `Semanario ${weekKey}`
-  const lede = `Esta semana el Second Brain registró ${picked.length} piezas destacadas en ${new Set(picked.map((p) => p.area).filter(Boolean)).size} dominios.`
+  const domains = new Set(picked.map((p) => p.area).filter(Boolean))
+  const lede = `Edición determinista (sin proveedor IA). ${picked.length} piezas del Second Brain en ${domains.size} dominios. Extractos fieles + estructura editorial; las inferencias se marcan explícitamente.`
 
-  const sections: WeeklySection[] = [
-    'portada',
-    'lo_nuevo',
-    'ideas_conectadas',
-    'herramientas',
-    'aprender',
-  ]
+  const articles: ArticleDraft[] = []
 
-  const articles: ArticleDraft[] = picked.slice(0, 6).map((n, i) => {
+  // Portada
+  if (picked[0]) {
+    const n = picked[0]
     const claim = (n.text || n.title || '').slice(0, 280)
-    const body = [
-      `## ${n.title ?? 'Sin título'}`,
-      '',
-      `**Dominio:** ${n.area ?? 'sin clasificar'} · **Tipo:** ${n.sourceType}`,
-      '',
-      '### Qué dice la fuente',
-      '',
-      claim || '_Sin resumen disponible._',
-      '',
-      '### Explicación',
-      '',
-      `Esta pieza forma parte del Second Brain${n.vaultPath ? ` (\`${n.vaultPath}\`)` : ''}. La síntesis editorial no convierte afirmaciones de la fuente en hechos comprobados de forma independiente.`,
-      '',
-      '### Conexiones',
-      '',
-      n.area
-        ? `Se agrupa bajo el dominio **${n.area}**, útil para cruzar con otros nodos del mismo campo.`
-        : 'Sin dominio canónico; conviene enlazar manualmente con conceptos relacionados.',
-      '',
-      '### Por qué importa',
-      '',
-      'Mantiene el hilo de aprendizaje semanal y alimenta rutas futuras.',
-      '',
-      '### Preguntas para seguir',
-      '',
-      '1. ¿Qué prerrequisito me falta para aplicar esto?',
-      '2. ¿Qué otra nota del vault contradice o refuerza esta idea?',
-    ].join('\n')
-
-    return {
-      section: sections[Math.min(i, sections.length - 1)]!,
-      title: n.title ?? `Nota ${i + 1}`,
+    articles.push({
+      section: 'portada',
+      title: n.title ?? 'Titular de la semana',
       dek: claim.slice(0, 140),
-      bodyMd: body,
-      whyItMatters: 'Relevante para el aprendizaje activo del Second Brain esta semana.',
-      questions: [
-        '¿Qué prerrequisito me falta para aplicar esto?',
-        '¿Qué otra nota refuerza o contradice esta idea?',
-      ],
+      bodyMd: [
+        `## ${n.title ?? 'Sin título'}`,
+        '',
+        `**Dominio:** ${n.area ?? 'sin clasificar'} · **Tipo:** ${n.sourceType}`,
+        n.vaultPath ? `**Fuente:** \`${n.vaultPath}\`` : '',
+        '',
+        '### Resumen fiel (fuente)',
+        '',
+        claim || '_Sin resumen disponible._',
+        '',
+        '### Nota editorial',
+        '',
+        '_Inferencia:_ esta pieza abre la edición por novedad y sustancia en el índice local, no por verificación externa.',
+      ].filter(Boolean).join('\n'),
+      whyItMatters: 'Marca el tono de la semana en tu Second Brain.',
+      questions: ['¿Qué quieres profundizar a partir de este titular?'],
       sourceIds: [n.id],
+      estimatedMin: 4,
       provenance: {
         claims: [
-          {
-            text: claim,
-            bookmarkId: n.id,
-            kind: 'source',
-          },
-          {
-            text: 'Síntesis editorial del Semanario (no verificación externa).',
-            bookmarkId: n.id,
-            kind: 'interpretation',
-          },
+          { text: claim, bookmarkId: n.id, kind: 'source' },
+          { text: 'Selección editorial por score local', bookmarkId: n.id, kind: 'recommendation' },
         ],
       },
-    }
+    })
+  }
+
+  // Panorama — multi-source
+  if (picked.length) {
+    const ids = picked.slice(0, 5).map((p) => p.id)
+    const body = [
+      '## Panorama de la semana',
+      '',
+      'Mapa de lo capturado/actualizado en el periodo (resúmenes fieles):',
+      '',
+      ...picked.slice(0, 5).map(
+        (n, i) =>
+          `${i + 1}. **${n.title ?? n.id}** (${n.area ?? 's/d'}) — ${(n.text || '').slice(0, 160)}`,
+      ),
+      '',
+      '_No se afirman hechos fuera de estos extractos locales._',
+    ].join('\n')
+    articles.push({
+      section: 'panorama',
+      title: 'Panorama',
+      dek: `${picked.length} piezas · ${domains.size} dominios`,
+      bodyMd: body,
+      whyItMatters: 'Visión de conjunto antes de profundizar.',
+      questions: ['¿Qué dominio quedó sub-representado?'],
+      sourceIds: ids,
+      estimatedMin: 5,
+      provenance: {
+        claims: picked.slice(0, 5).map((n) => ({
+          text: (n.text || n.title || '').slice(0, 120),
+          bookmarkId: n.id,
+          kind: 'source' as const,
+        })),
+      },
+    })
+  }
+
+  // Ideas conectadas
+  if (picked[1]) {
+    const a = picked[0]!
+    const b = picked[1]
+    articles.push({
+      section: 'ideas_conectadas',
+      title: `Conectar: ${(a.title ?? 'A').slice(0, 40)} ↔ ${(b.title ?? 'B').slice(0, 40)}`,
+      dek: 'Cruce de dominios del vault',
+      bodyMd: [
+        '## Ideas conectadas',
+        '',
+        `**A (fuente):** ${(a.text || '').slice(0, 200)}`,
+        '',
+        `**B (fuente):** ${(b.text || '').slice(0, 200)}`,
+        '',
+        '### Inferencia (marcada)',
+        '',
+        a.area && b.area && a.area === b.area
+          ? `Ambas piezas comparten dominio **${a.area}**; conviene una ruta que las una.`
+          : `Dominios distintos (${a.area ?? 's/d'} / ${b.area ?? 's/d'}): la conexión es hipótesis de lectura, no hecho del vault.`,
+      ].join('\n'),
+      whyItMatters: 'Sugiere puentes para el Centro de Aprendizaje.',
+      questions: ['¿Existe un prerrequisito común?'],
+      sourceIds: [a.id, b.id],
+      estimatedMin: 4,
+      provenance: {
+        claims: [
+          { text: (a.text || '').slice(0, 120), bookmarkId: a.id, kind: 'source' },
+          { text: (b.text || '').slice(0, 120), bookmarkId: b.id, kind: 'source' },
+          { text: 'Hipótesis de conexión editorial', bookmarkId: a.id, kind: 'synthesis' },
+        ],
+      },
+    })
+  }
+
+  // Explicación profunda
+  const deep = picked[2] ?? picked[0]
+  if (deep) {
+    articles.push({
+      section: 'explicacion_profunda',
+      title: `En profundidad: ${deep.title ?? deep.id}`,
+      dek: (deep.text || '').slice(0, 140),
+      bodyMd: [
+        `## ${deep.title ?? 'Sin título'}`,
+        '',
+        '### Extracto fiel',
+        '',
+        (deep.text || '_Sin texto_').slice(0, 800),
+        '',
+        '### Material fuente',
+        '',
+        deep.vaultPath
+          ? `Ruta en vault: \`${deep.vaultPath}\``
+          : 'Sin vaultPath — solo índice SQLite.',
+        '',
+        '### Recomendación',
+        '',
+        'Dedica una sesión de aprendizaje activo (recuperación + aplicación) a este nodo.',
+      ].join('\n'),
+      whyItMatters: 'Un solo tema con suficiente sustancia para practicar.',
+      questions: ['¿Qué evidencia de dominio aceptarías para este tema?'],
+      sourceIds: [deep.id],
+      estimatedMin: 8,
+      provenance: {
+        claims: [
+          { text: (deep.text || '').slice(0, 200), bookmarkId: deep.id, kind: 'source' },
+          { text: 'Recomendación de práctica', bookmarkId: deep.id, kind: 'recommendation' },
+        ],
+      },
+    })
+  }
+
+  // Debate / contraste
+  if (picked.length >= 2) {
+    const x = picked[0]!
+    const y = picked[picked.length - 1]!
+    articles.push({
+      section: 'debate',
+      title: 'Debate / contraste',
+      dek: 'Dos voces del vault, sin forzar acuerdo',
+      bodyMd: [
+        '## Contraste',
+        '',
+        `**Posición A — ${x.title ?? x.id}:** ${(x.text || '').slice(0, 220)}`,
+        '',
+        `**Posición B — ${y.title ?? y.id}:** ${(y.text || '').slice(0, 220)}`,
+        '',
+        '_El Semanario no declara un ganador. Solo presenta extractos locales._',
+      ].join('\n'),
+      whyItMatters: 'Entrena pensamiento crítico sobre material propio.',
+      questions: ['¿Qué evidencia falta en cada lado?'],
+      sourceIds: [x.id, y.id],
+      estimatedMin: 5,
+      provenance: {
+        claims: [
+          { text: (x.text || '').slice(0, 100), bookmarkId: x.id, kind: 'source' },
+          { text: (y.text || '').slice(0, 100), bookmarkId: y.id, kind: 'source' },
+        ],
+      },
+    })
+  }
+
+  // Qué practicar
+  const practice = picked.filter((p) => p.sourceType === 'concepto').slice(0, 3)
+  const practiceNodes = practice.length ? practice : picked.slice(0, 2)
+  if (practiceNodes.length) {
+    articles.push({
+      section: 'que_practicar',
+      title: 'Qué practicar esta semana',
+      dek: 'Recomendaciones accionables (marcadas como tal)',
+      bodyMd: [
+        '## Práctica sugerida',
+        '',
+        ...practiceNodes.map(
+          (n, i) =>
+            `${i + 1}. **${n.title ?? n.id}** — escribe un párrafo de recuperación y una aplicación real. Fuente: ${n.vaultPath ?? n.id}`,
+        ),
+        '',
+        '_Recomendación editorial, no obligación del currículum._',
+      ].join('\n'),
+      whyItMatters: 'Convierte lectura en evidencia de aprendizaje.',
+      questions: ['¿Cuántos minutos diarios puedes comprometer?'],
+      sourceIds: practiceNodes.map((n) => n.id),
+      estimatedMin: 3,
+      provenance: {
+        claims: practiceNodes.map((n) => ({
+          text: `Practicar: ${n.title}`,
+          bookmarkId: n.id,
+          kind: 'recommendation' as const,
+        })),
+      },
+    })
+  }
+
+  // Archivo teaser
+  articles.push({
+    section: 'archivo',
+    title: 'Archivo',
+    dek: `Semana ${weekKey}`,
+    bodyMd: [
+      '## Archivo del Semanario',
+      '',
+      'Esta edición queda versionada en SQLite y, si el vault está configurado, en `wiki/semanario/…`.',
+      '',
+      'Puedes marcarla como leída, guardarla para después y buscar en el archivo de ediciones previas.',
+    ].join('\n'),
+    whyItMatters: 'Durabilidad del periódico personal.',
+    questions: [],
+    sourceIds: picked[0] ? [picked[0].id] : [],
+    estimatedMin: 1,
+    provenance: {
+      claims: picked[0]
+        ? [{ text: 'Entrada de archivo', bookmarkId: picked[0].id, kind: 'synthesis' }]
+        : [],
+    },
   })
 
-  return { headline, lede, articles }
+  // Ensure section order follows editorial map
+  articles.sort(
+    (a, b) => EDITORIAL_SECTIONS.indexOf(a.section) - EDITORIAL_SECTIONS.indexOf(b.section),
+  )
+
+  return { headline, lede, articles, degraded: true, mode: 'deterministic' }
 }
 
 async function tryAiArticles(
   catalog: Array<{ id: string; title: string | null; area: string | null; type: string; summary: string }>,
   weekKey: string,
-): Promise<{ headline: string; lede: string; articles: ArticleDraft[] } | null> {
+): Promise<{
+  headline: string
+  lede: string
+  articles: ArticleDraft[]
+  degraded: false
+  mode: 'ai'
+} | null> {
   try {
     const client = await resolveAIClient()
     const model = await getActiveModel()
@@ -187,8 +386,9 @@ Devuelve SOLO JSON:
 Reglas:
 - Usa SOLO sourceIds del catálogo. No inventes ids.
 - Cada afirmación factual debe tener claim con bookmarkId existente.
-- Distingue fuente / síntesis / interpretación.
-- 4 a 6 artículos, secciones diversas.
+- Distingue source / synthesis / recommendation (nunca inventes hechos).
+- Secciones: portada, panorama, ideas_conectadas, explicacion_profunda, debate, que_practicar, archivo.
+- 5 a 7 artículos, secciones diversas.
 - Español chileno neutro, tono de periódico personal serio.
 
 CATÁLOGO:
@@ -207,7 +407,11 @@ ${JSON.stringify(catalog.slice(0, 16), null, 0)}`,
         whyItMatters?: string
         questions?: string[]
         sourceIds?: string[]
-        claims?: Array<{ text: string; bookmarkId: string; kind: 'source' | 'synthesis' | 'interpretation' }>
+        claims?: Array<{
+          text: string
+          bookmarkId: string
+          kind: 'source' | 'synthesis' | 'recommendation' | 'interpretation'
+        }>
       }>
     }
     const validIds = new Set(catalog.map((c) => c.id))
@@ -216,39 +420,64 @@ ${JSON.stringify(catalog.slice(0, 16), null, 0)}`,
         const sourceIds = (a.sourceIds ?? []).filter((id) => validIds.has(id))
         const claims = (a.claims ?? []).filter((c) => validIds.has(c.bookmarkId))
         if (!sourceIds.length) return null
-        // Drop factual claims without sources — already filtered
         return {
-          section: a.section || 'lo_nuevo',
+          section: a.section || 'panorama',
           title: a.title,
           dek: a.dek,
           bodyMd: a.bodyMd,
           whyItMatters: a.whyItMatters,
           questions: a.questions ?? [],
           sourceIds,
-          provenance: { claims: claims.length ? claims : sourceIds.map((id) => ({
-            text: a.dek || a.title,
-            bookmarkId: id,
-            kind: 'source' as const,
-          })) },
+          estimatedMin: Math.max(2, Math.ceil((a.bodyMd?.length ?? 400) / 900)),
+          provenance: {
+            claims: claims.length
+              ? claims
+              : sourceIds.map((id) => ({
+                  text: a.dek || a.title,
+                  bookmarkId: id,
+                  kind: 'source' as const,
+                })),
+          },
         }
       })
       .filter(Boolean) as ArticleDraft[]
 
     if (!articles.length) return null
-    return { headline: parsed.headline, lede: parsed.lede, articles }
+    return {
+      headline: parsed.headline,
+      lede: parsed.lede,
+      articles,
+      degraded: false as const,
+      mode: 'ai' as const,
+    }
   } catch {
     return null
   }
 }
 
+/** In-process lock to avoid duplicate concurrent generation for same weekKey. */
+const generatingLocks = new Set<string>()
+
 export async function generateWeeklyEdition(opts: {
   days?: number
   forceNewVersion?: boolean
   weekKey?: string
+  /** Override period for synthetic multi-week tests */
+  asOf?: Date
+  /** Skip AI even if available */
+  forceDeterministic?: boolean
 } = {}) {
   const days = opts.days ?? 7
-  const { weekKey: autoKey, periodStart, periodEnd } = isoWeekKey()
+  const { weekKey: autoKey, periodStart, periodEnd } = isoWeekKey(opts.asOf)
   const weekKey = opts.weekKey ?? autoKey
+
+  if (generatingLocks.has(weekKey) && !opts.forceNewVersion) {
+    const existingBusy = await prisma.weeklyEdition.findFirst({
+      where: { weekKey, status: 'ready' },
+      orderBy: { version: 'desc' },
+    })
+    if (existingBusy) return getEdition(existingBusy.id)
+  }
 
   const existing = await prisma.weeklyEdition.findFirst({
     where: { weekKey, status: 'ready' },
@@ -258,6 +487,8 @@ export async function generateWeeklyEdition(opts: {
     return getEdition(existing.id)
   }
 
+  generatingLocks.add(weekKey)
+  try {
   const version = (existing?.version ?? 0) + 1
   if (existing && opts.forceNewVersion) {
     await prisma.weeklyEdition.update({
@@ -323,9 +554,15 @@ export async function generateWeeklyEdition(opts: {
     summary: n.text.slice(0, 220),
   }))
 
-  const draft =
-    (await tryAiArticles(catalog, weekKey)) ??
-    fallbackArticles(picked, weekKey)
+  if (!picked.length) {
+    throw new Error(
+      'No hay nodos recientes para el Semanario. Importa o indexa material del Second Brain, o amplía la ventana de días.',
+    )
+  }
+
+  const aiDraft = opts.forceDeterministic ? null : await tryAiArticles(catalog, weekKey)
+  const draft = aiDraft ?? fallbackArticles(picked, weekKey)
+  const estimatedMin = draft.articles.reduce((s, a) => s + (a.estimatedMin ?? 4), 0)
 
   const payload = {
     weekKey,
@@ -333,14 +570,27 @@ export async function generateWeeklyEdition(opts: {
     headline: draft.headline,
     lede: draft.lede,
     articles: draft.articles,
+    degraded: 'degraded' in draft ? draft.degraded : false,
+    mode: 'mode' in draft ? draft.mode : 'ai',
+    estimatedMin,
   }
   const checksum = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 
+  // Stale overwrite protection: if another ready appeared meanwhile, don't clobber
+  const raced = await prisma.weeklyEdition.findFirst({
+    where: { weekKey, status: 'ready' },
+    orderBy: { version: 'desc' },
+  })
+  if (raced && !opts.forceNewVersion && raced.version >= version) {
+    return getEdition(raced.id)
+  }
+
+  const editionCount = await prisma.weeklyEdition.count()
   const edition = await prisma.weeklyEdition.create({
     data: {
       weekKey,
       version,
-      number: version,
+      number: editionCount + 1,
       title: `Semanario ${weekKey}`,
       headline: draft.headline,
       lede: draft.lede,
@@ -388,6 +638,9 @@ export async function generateWeeklyEdition(opts: {
   }
 
   return getEdition(edition.id)
+  } finally {
+    generatingLocks.delete(weekKey)
+  }
 }
 
 export async function writeEditionToVault(editionId: string): Promise<string | null> {
@@ -477,16 +730,44 @@ export async function getEdition(id: string) {
   })
 }
 
-export async function listEditions() {
+export async function listEditions(opts?: { q?: string; limit?: number }) {
+  const limit = Math.min(100, opts?.limit ?? 52)
+  const q = opts?.q?.trim()
   return prisma.weeklyEdition.findMany({
-    where: { status: { in: ['ready', 'superseded'] } },
+    where: {
+      status: { in: ['ready', 'superseded'] },
+      ...(q
+        ? {
+            OR: [
+              { title: { contains: q } },
+              { headline: { contains: q } },
+              { lede: { contains: q } },
+              { weekKey: { contains: q } },
+            ],
+          }
+        : {}),
+    },
     orderBy: [{ weekKey: 'desc' }, { version: 'desc' }],
-    take: 52,
+    take: limit,
     include: {
       readingState: true,
       _count: { select: { articles: true } },
     },
   })
+}
+
+export function estimateEditionMinutes(edition: {
+  articles?: Array<{ bodyMd?: string }>
+  rawJson?: string | null
+}): number {
+  try {
+    if (edition.rawJson) {
+      const j = JSON.parse(edition.rawJson) as { estimatedMin?: number }
+      if (j.estimatedMin) return j.estimatedMin
+    }
+  } catch { /* */ }
+  const chars = (edition.articles ?? []).reduce((s, a) => s + (a.bodyMd?.length ?? 0), 0)
+  return Math.max(3, Math.ceil(chars / 900))
 }
 
 export async function setReadingState(

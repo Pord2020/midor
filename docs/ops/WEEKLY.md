@@ -21,12 +21,22 @@ Regenerar con `forceNewVersion` crea `version+1` y marca la anterior `superseded
 - `POST /api/digest` — generar (idempotente por weekKey salvo force)
 - `POST /api/digest` `{ reading: { editionId, read, savedForLater } }`
 
+## Secciones editoriales (oleada 2)
+
+`portada` · `panorama` · `ideas_conectadas` · `explicacion_profunda` · `debate` · `que_practicar` · `archivo`
+
+Provenance por claim: `source` | `synthesis` | `recommendation`.
+
+Sin proveedor IA: generación **determinista** con extractos fieles y flag `degraded: true` en `rawJson`.
+
 ## Calidad editorial
 
 - Selección por novedad, diversidad de dominio y sustancia (no solo `updatedAt`).
-- Claims con `bookmarkId`; interpretación marcada.
+- Claims con `bookmarkId`; no se afirman hechos fuera de fuentes locales.
 - Checksum SHA-256 del payload de edición.
 - Evita títulos repetidos de ~3 semanas.
+- Idempotencia por `weekKey`; lock in-process; no sobrescribe ready concurrente.
+- Archivo con búsqueda `GET /api/digest?list=1&q=`.
 
 ## Operación
 

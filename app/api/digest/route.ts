@@ -24,7 +24,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }
 
     if (list) {
-      const editions = await listEditions()
+      const q = req.nextUrl.searchParams.get('q') ?? undefined
+      const editions = await listEditions({ q })
       return NextResponse.json({ editions })
     }
 
