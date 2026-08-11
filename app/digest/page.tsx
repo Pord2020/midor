@@ -1,75 +1,118 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import {
+  Archive,
+  BookmarkPlus,
+  Check,
   ExternalLink,
   Loader2,
   Newspaper,
   RefreshCw,
-  Users,
 } from 'lucide-react'
 
-interface Feature {
+type Article = {
   id: string
+  order: number
+  section: string
   title: string
-  area: string | null
-  sourceType: string
-  summary: string
-  sourceUrl: string | null
-  author: string | null
-  why: string
+  dek: string | null
+  bodyMd: string
+  whyItMatters: string | null
+  questionsJson: string | null
+  sources?: Array<{
+    bookmarkId: string
+    bookmark: {
+      id: string
+      title: string | null
+      vaultPath: string | null
+      area: string | null
+    }
+  }>
 }
 
-interface DigestContent {
-  period: { start: string; end: string; nodeCount: number; bookmarkCount?: number }
-  headline?: string
-  lede?: string
-  features?: Feature[]
-  domains?: Array<{ name: string; count: number }>
-  realAuthors?: Array<{ name: string; handle: string | null; count: number }>
-  aiSummary: string
-  topTopics?: Array<{ topic: string; count: number }>
-  topAuthors?: Array<{ handle: string; name: string; count: number }>
-}
-
-interface DigestData {
+type Edition = {
   id: string
+  weekKey: string
+  version: number
+  title: string
+  headline: string
+  lede: string
+  status: string
+  checksum: string | null
+  vaultPath: string | null
   generatedAt: string
-  content: DigestContent
+  articles?: Article[]
+  readingState?: { read: boolean; savedForLater: boolean } | null
+  _count?: { articles: number }
+}
+
+type EditionListItem = Edition & { _count?: { articles: number } }
+
+const SECTION_LABEL: Record<string, string> = {
+  portada: 'Portada',
+  lo_nuevo: 'Lo nuevo',
+  ideas_conectadas: 'Ideas conectadas',
+  herramientas: 'Herramientas / empresas',
+  aprender: 'Aprender esta semana',
+  archivo: 'Archivo',
 }
 
 export default function DigestPage() {
-  const [digest, setDigest] = useState<DigestData | null>(null)
+  const [edition, setEdition] = useState<Edition | null>(null)
+  const [archive, setArchive] = useState<EditionListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showArchive, setShowArchive] = useState(false)
 
-  useEffect(() => {
-    void load()
-  }, [])
-
-  async function load() {
+  const load = useCallback(async (id?: string) => {
     setLoading(true)
+    setError(null)
     try {
-      const res = await fetch('/api/digest')
-      const data = await res.json()
-      setDigest(data.digest ?? null)
+      if (id) {
+        const res = await fetch(`/api/digest?id=${encodeURIComponent(id)}`)
+        const data = await res.json()
+        setEdition(data.edition ?? null)
+      } else {
+        const [main, list] = await Promise.all([
+          fetch('/api/digest'),
+          fetch('/api/digest?list=1'),
+        ])
+        const data = await main.json()
+        const listData = await list.json()
+        setEdition(data.edition ?? null)
+        // If only legacy digest, still show empty edition state
+        setArchive(listData.editions ?? [])
+      }
     } catch {
       setError('Error al cargar el semanario')
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
-  async function generate() {
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function generate(force = false) {
     setGenerating(true)
     setError(null)
     try {
-      const res = await fetch('/api/digest', { method: 'POST' })
+      const res = await fetch('/api/digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceNewVersion: force }),
+      })
       const data = await res.json()
       if (data.error) throw new Error(data.error)
-      setDigest(data.digest ?? null)
+      setEdition(data.edition ?? null)
+      await load(data.edition?.id)
+      const list = await fetch('/api/digest?list=1')
+      const listData = await list.json()
+      setArchive(listData.editions ?? [])
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al generar')
     } finally {
@@ -77,11 +120,36 @@ export default function DigestPage() {
     }
   }
 
-  const c = digest?.content
-  const features = c?.features ?? []
-  const headline = c?.headline ?? 'Semanario del Second Brain'
-  const lede = c?.lede ?? c?.aiSummary
-  const nodeCount = c?.period?.nodeCount ?? c?.period?.bookmarkCount ?? 0
+  async function patchReading(patch: { read?: boolean; savedForLater?: boolean }) {
+    if (!edition) return
+    await fetch('/api/digest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reading: { editionId: edition.id, ...patch } }),
+    })
+    setEdition((prev) =>
+      prev
+        ? {
+            ...prev,
+            readingState: {
+              read: patch.read ?? prev.readingState?.read ?? false,
+              savedForLater: patch.savedForLater ?? prev.readingState?.savedForLater ?? false,
+            },
+          }
+        : prev,
+    )
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center gap-2 text-[var(--apple-label-tertiary)]">
+        <Loader2 className="animate-spin" size={18} />
+        Cargando Semanario…
+      </div>
+    )
+  }
+
+  const articles = edition?.articles ?? []
 
   return (
     <div className="min-h-screen">
@@ -94,159 +162,200 @@ export default function DigestPage() {
             </p>
             <h1 className="midor-title">El Semanario</h1>
             <p className="midor-subtitle">
-              Edición del Second Brain
-              {digest?.generatedAt &&
-                ` · ${new Date(digest.generatedAt).toLocaleDateString('es', {
-                  weekday: 'long',
-                  day: 'numeric',
-                  month: 'long',
-                })}`}
+              Periódico personal del Second Brain
+              {edition?.weekKey ? ` · ${edition.weekKey}` : ''}
+              {edition?.version ? ` · v${edition.version}` : ''}
             </p>
           </div>
-          <button
-            onClick={() => void generate()}
-            disabled={generating}
-            className="apple-btn apple-btn-secondary text-xs disabled:opacity-50 shrink-0"
-          >
-            {generating ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-            Generar edición
-          </button>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              className="apple-btn apple-btn-secondary"
+              onClick={() => setShowArchive((v) => !v)}
+            >
+              <Archive size={14} />
+              Archivo
+            </button>
+            <button
+              type="button"
+              className="apple-btn apple-btn-primary"
+              disabled={generating}
+              onClick={() => void generate(false)}
+            >
+              {generating ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              {generating ? 'Generando…' : edition ? 'Actualizar semana' : 'Generar edición'}
+            </button>
+          </div>
         </header>
 
-        {loading ? (
-          <div className="flex justify-center py-24 text-zinc-500">
-            <Loader2 className="animate-spin" />
+        {error && (
+          <div className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300" role="alert">
+            {error}
           </div>
-        ) : !digest ? (
-          <div className="text-center py-16 border border-dashed border-[var(--apple-separator)] rounded-2xl">
-            <p className="text-zinc-400 mb-4">Aún no hay edición del semanario.</p>
+        )}
+
+        {showArchive && (
+          <section className="mb-6 glass-thin rounded-2xl p-4" aria-label="Archivo de ediciones">
+            <h2 className="text-sm font-semibold mb-3">Archivo</h2>
+            {archive.length === 0 ? (
+              <p className="text-xs text-[var(--apple-label-tertiary)]">Sin ediciones aún.</p>
+            ) : (
+              <ul className="space-y-2">
+                {archive.map((ed) => (
+                  <li key={ed.id}>
+                    <button
+                      type="button"
+                      className={`w-full text-left px-3 py-2 rounded-xl text-sm hover:bg-white/5 ${
+                        edition?.id === ed.id ? 'bg-white/5 ring-1 ring-[var(--apple-orange)]/30' : ''
+                      }`}
+                      onClick={() => {
+                        void load(ed.id)
+                        setShowArchive(false)
+                      }}
+                    >
+                      <span className="font-medium">{ed.weekKey}</span>
+                      <span className="text-[var(--apple-label-tertiary)]">
+                        {' '}
+                        v{ed.version} · {ed.headline.slice(0, 60)}
+                        {ed.readingState?.read ? ' · leído' : ''}
+                        {ed.readingState?.savedForLater ? ' · guardado' : ''}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {edition && (
+              <button
+                type="button"
+                className="mt-3 text-xs text-[var(--apple-blue)]"
+                onClick={() => void generate(true)}
+              >
+                Regenerar versión nueva de esta semana (no pisa la anterior)
+              </button>
+            )}
+          </section>
+        )}
+
+        {!edition ? (
+          <div className="glass-thin rounded-2xl p-8 text-center space-y-3">
+            <Newspaper size={28} className="mx-auto opacity-40" />
+            <p className="text-[var(--apple-label-secondary)]">
+              Aún no hay edición del Semanario. Genera la de esta semana a partir de tus nodos.
+            </p>
             <button
-              onClick={() => void generate()}
+              type="button"
+              className="apple-btn apple-btn-primary"
               disabled={generating}
-              className="px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-600 text-[var(--apple-label)] text-sm"
+              onClick={() => void generate(false)}
             >
-              {generating ? 'Redactando…' : 'Publicar primera edición'}
+              Generar primera edición
             </button>
           </div>
         ) : (
-          <article className="font-serif">
-            {/* Masthead */}
-            <header className="border-y-2 border-zinc-100/90 py-6 mb-8">
-              <h1 className="text-3xl md:text-4xl font-bold text-zinc-50 leading-tight tracking-tight">
-                {headline}
-              </h1>
-              <p className="mt-4 text-base text-zinc-300 leading-relaxed">{lede}</p>
-              <p className="mt-3 text-[11px] text-zinc-500 font-sans uppercase tracking-wider">
-                {nodeCount} nodos en el periodo · no es un contador de bookmarks
+          <>
+            <article className="mb-8">
+              <p className="text-xs uppercase tracking-widest text-[var(--apple-orange)] mb-2">
+                {edition.title}
               </p>
-            </header>
-
-            {/* Features — 5-6 portadas */}
-            <section className="space-y-8 mb-12">
-              <h2 className="text-xs font-sans font-bold uppercase tracking-[0.2em] text-zinc-500 border-b border-[var(--apple-separator)] pb-2">
-                En portada
+              <h2 className="text-3xl sm:text-4xl font-semibold leading-tight mb-3">
+                {edition.headline}
               </h2>
-              {features.length === 0 ? (
-                <p className="text-sm text-zinc-500 font-sans">
-                  Regenera el semanario para elegir 5–6 nodos destacados.
+              <p className="text-lg text-[var(--apple-label-secondary)] leading-relaxed mb-4">
+                {edition.lede}
+              </p>
+              <div className="flex flex-wrap gap-2 mb-6">
+                <button
+                  type="button"
+                  className="apple-btn apple-btn-secondary text-xs"
+                  onClick={() => void patchReading({ read: !edition.readingState?.read })}
+                >
+                  <Check size={12} />
+                  {edition.readingState?.read ? 'Marcar no leído' : 'Marcar leído'}
+                </button>
+                <button
+                  type="button"
+                  className="apple-btn apple-btn-secondary text-xs"
+                  onClick={() =>
+                    void patchReading({ savedForLater: !edition.readingState?.savedForLater })
+                  }
+                >
+                  <BookmarkPlus size={12} />
+                  {edition.readingState?.savedForLater ? 'Quitar de después' : 'Guardar para después'}
+                </button>
+              </div>
+              {edition.vaultPath && (
+                <p className="text-xs text-[var(--apple-label-tertiary)] mb-4">
+                  Markdown durable: <code>{edition.vaultPath}</code>
+                  {edition.checksum ? ` · checksum ${edition.checksum.slice(0, 12)}…` : ''}
                 </p>
-              ) : (
-                features.map((f, i) => (
-                  <div
-                    key={f.id}
-                    className={`pb-8 ${i < features.length - 1 ? 'border-b border-zinc-800' : ''}`}
-                  >
-                    <div className="flex items-center gap-2 text-[10px] font-sans uppercase tracking-wider text-amber-600/90 mb-1">
-                      <span>{f.area ?? f.sourceType}</span>
-                      {f.author && <span className="text-zinc-600">· {f.author}</span>}
-                    </div>
-                    <h3 className="text-xl font-bold text-zinc-50 leading-snug">{f.title}</h3>
-                    <p className="mt-2 text-sm text-zinc-400 leading-relaxed">{f.summary}</p>
-                    <p className="mt-2 text-sm text-zinc-500 italic">{f.why}</p>
-                    <div className="mt-3 flex gap-3 font-sans text-xs">
-                      {f.sourceUrl && (
-                        <a
-                          href={f.sourceUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-indigo-400 hover:underline"
-                        >
-                          <ExternalLink size={11} /> Abrir fuente
-                        </a>
-                      )}
-                      <Link href={`/feed?focus=${f.id}`} className="text-emerald-400 hover:underline">
-                        Estudiar
-                      </Link>
-                      <Link href={`/paths?seed=${f.id}`} className="text-violet-400 hover:underline">
-                        Ruta
-                      </Link>
-                    </div>
-                  </div>
-                ))
               )}
-            </section>
+            </article>
 
-            {/* Editorial */}
-            {c?.aiSummary && (
-              <section className="mb-12 glass-card p-6">
-                <h2 className="text-xs font-sans font-bold uppercase tracking-[0.2em] text-zinc-500 mb-3">
-                  Columna
-                </h2>
-                <p className="text-sm text-zinc-300 leading-relaxed whitespace-pre-wrap">
-                  {c.aiSummary}
-                </p>
-              </section>
-            )}
-
-            {/* Sidebars */}
-            <div className="grid md:grid-cols-2 gap-8 font-sans">
-              {c?.domains && c.domains.length > 0 && (
-                <section>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 mb-3">
-                    Dominios de la semana
-                  </h3>
-                  <ul className="space-y-1.5">
-                    {c.domains.map((d) => (
-                      <li key={d.name} className="flex justify-between text-sm text-zinc-300">
-                        <span className="truncate">{d.name}</span>
-                        <span className="text-zinc-600 tabular-nums">{d.count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-              {c?.realAuthors && c.realAuthors.length > 0 && (
-                <section>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-500 mb-3 flex items-center gap-1">
-                    <Users size={12} /> Voces
-                  </h3>
-                  <ul className="space-y-1.5">
-                    {c.realAuthors.map((a) => (
-                      <li key={a.name} className="text-sm text-zinc-300">
-                        {a.handle ? (
-                          <a
-                            href={`https://x.com/${a.handle.replace(/^@/, '')}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="hover:text-indigo-400"
-                          >
-                            {a.name}
-                          </a>
-                        ) : (
-                          a.name
-                        )}
-                        <span className="text-zinc-600 ml-2">×{a.count}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
+            <div className="space-y-8">
+              {articles.map((a) => {
+                let questions: string[] = []
+                try {
+                  questions = a.questionsJson ? (JSON.parse(a.questionsJson) as string[]) : []
+                } catch {
+                  questions = []
+                }
+                return (
+                  <article key={a.id} className="glass-thin rounded-2xl p-5 sm:p-6">
+                    <p className="text-xs uppercase tracking-wide text-[var(--apple-orange)] mb-1">
+                      {SECTION_LABEL[a.section] ?? a.section}
+                    </p>
+                    <h3 className="text-xl font-semibold mb-2">{a.title}</h3>
+                    {a.dek && (
+                      <p className="text-[var(--apple-label-secondary)] italic mb-4">{a.dek}</p>
+                    )}
+                    <div className="prose prose-invert prose-sm max-w-none whitespace-pre-wrap text-[var(--apple-label-secondary)]">
+                      {a.bodyMd}
+                    </div>
+                    {a.whyItMatters && (
+                      <div className="mt-4 rounded-xl bg-white/5 px-4 py-3">
+                        <p className="text-xs font-semibold mb-1">Por qué importa</p>
+                        <p className="text-sm">{a.whyItMatters}</p>
+                      </div>
+                    )}
+                    {questions.length > 0 && (
+                      <div className="mt-4">
+                        <p className="text-xs font-semibold mb-1">Preguntas para seguir aprendiendo</p>
+                        <ul className="list-disc pl-5 text-sm space-y-1">
+                          {questions.map((q, i) => (
+                            <li key={i}>{q}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {(a.sources?.length ?? 0) > 0 && (
+                      <div className="mt-4 border-t border-white/10 pt-3">
+                        <p className="text-xs font-semibold mb-2">Fuentes</p>
+                        <ul className="space-y-1">
+                          {a.sources!.map((s) => (
+                            <li key={s.bookmarkId} className="text-sm">
+                              <Link
+                                href={`/nodes/${s.bookmark.id}`}
+                                className="text-[var(--apple-blue)] hover:underline inline-flex items-center gap-1"
+                              >
+                                {s.bookmark.title ?? s.bookmark.id}
+                                <ExternalLink size={12} />
+                              </Link>
+                              {s.bookmark.vaultPath && (
+                                <span className="text-xs text-[var(--apple-label-tertiary)] ml-2">
+                                  {s.bookmark.vaultPath}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
             </div>
-          </article>
-        )}
-
-        {error && (
-          <p className="mt-6 text-sm text-red-400">{error}</p>
+          </>
         )}
       </div>
     </div>
