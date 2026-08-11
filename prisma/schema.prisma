@@ -47,6 +47,8 @@ model Bookmark {
   cards       LearningCard[]
   prereqFrom  PrerequisiteEdge[] @relation("TopicNode")
   prereqTo    PrerequisiteEdge[] @relation("PrereqNode")
+  pathSteps   LearningPathStep[]
+  weeklyArticles WeeklyArticleSource[]
 
   @@index([authorHandle])
   @@index([tweetCreatedAt])
@@ -138,6 +140,73 @@ model Digest {
   periodEnd   DateTime
 }
 
+/// Weekly newspaper edition (Semanario). Structure durable in vault Markdown.
+model WeeklyEdition {
+  id           String   @id @default(cuid())
+  /// ISO week key e.g. 2026-W32
+  weekKey      String
+  version      Int      @default(1)
+  number       Int?
+  title        String
+  headline     String
+  lede         String
+  status       String   @default("ready") // generating | ready | error | superseded
+  periodStart  DateTime
+  periodEnd    DateTime
+  checksum     String?
+  vaultPath    String?
+  rawJson      String?
+  generatedAt  DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  articles     WeeklyArticle[]
+  readingState WeeklyReadingState?
+
+  @@unique([weekKey, version])
+  @@index([weekKey])
+  @@index([status])
+  @@index([generatedAt])
+}
+
+model WeeklyArticle {
+  id            String   @id @default(cuid())
+  editionId     String
+  order         Int
+  section       String   // portada | lo_nuevo | ideas_conectadas | herramientas | aprender | archivo
+  title         String
+  dek           String?
+  bodyMd        String
+  whyItMatters  String?
+  questionsJson String?  // JSON string[]
+  provenanceJson String? // JSON claims + interpretation flags
+  createdAt     DateTime @default(now())
+  edition       WeeklyEdition @relation(fields: [editionId], references: [id], onDelete: Cascade)
+  sources       WeeklyArticleSource[]
+
+  @@index([editionId])
+  @@unique([editionId, order])
+}
+
+model WeeklyArticleSource {
+  articleId  String
+  bookmarkId String
+  role       String  @default("source") // source | related
+  article    WeeklyArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  bookmark   Bookmark @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+
+  @@id([articleId, bookmarkId])
+  @@index([bookmarkId])
+}
+
+model WeeklyReadingState {
+  editionId   String   @id
+  read        Boolean  @default(false)
+  savedForLater Boolean @default(false)
+  scrollPct   Float    @default(0)
+  updatedAt   DateTime @updatedAt
+  edition     WeeklyEdition @relation(fields: [editionId], references: [id], onDelete: Cascade)
+}
+
 model BookmarkCollection {
   bookmarkId   String
   collectionId String
@@ -176,7 +245,13 @@ model PrerequisiteEdge {
   prerequisiteId  String
   strength        String   @default("soft") // hard | soft
   reason          String?
-  source          String   @default("ai") // ai | manual | vault
+  source          String   @default("ai") // ai | manual | vault | official | structural | derived
+  /// pending_review | accepted | rejected — AI-derived edges start pending_review
+  status          String   @default("accepted")
+  provider        String?
+  model           String?
+  version         String?
+  confidence      Float?
   createdAt       DateTime @default(now())
   topic           Bookmark @relation("TopicNode", fields: [topicId], references: [id], onDelete: Cascade)
   prerequisite    Bookmark @relation("PrereqNode", fields: [prerequisiteId], references: [id], onDelete: Cascade)
@@ -184,6 +259,7 @@ model PrerequisiteEdge {
   @@unique([topicId, prerequisiteId])
   @@index([topicId])
   @@index([prerequisiteId])
+  @@index([status])
 }
 
 /// Parsed wikilink graph for mindmap / explore.
@@ -272,4 +348,169 @@ model CurriculumMessage {
   curriculum    LearningCurriculum @relation(fields: [curriculumId], references: [id], onDelete: Cascade)
 
   @@index([curriculumId, createdAt])
+}
+
+// ── Learning paths (Centro de Aprendizaje) ────────────────────────────────────
+
+/// User learning goal (what, level, time budget).
+model LearningGoal {
+  id            String   @id @default(cuid())
+  title         String
+  description   String?
+  level         String   @default("intermedio") // intro | intermedio | avanzado
+  minutesPerDay Int      @default(25)
+  status        String   @default("active") // active | completed | archived
+  seedIdsJson   String?  // JSON string[] of bookmark ids
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  paths         LearningPath[]
+
+  @@index([status])
+}
+
+/// Versioned learning path. Structure exportable to vault; progress stays in SQLite.
+model LearningPath {
+  id            String   @id @default(cuid())
+  goalId        String?
+  title         String
+  summary       String?
+  level         String   @default("intermedio")
+  status        String   @default("draft") // draft | generating | ready | error | superseded
+  version       Int      @default(1)
+  /// family key so v2 supersedes v1 without destroying enrollments of v1
+  familyKey     String
+  minutesBudget Int?
+  vaultPath     String?
+  rawJson       String?
+  errorMessage  String?
+  provider      String?
+  model         String?
+  generatingSince DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  goal          LearningGoal? @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  steps         LearningPathStep[]
+  enrollments   LearningEnrollment[]
+  events        LearningEvent[]
+
+  @@unique([familyKey, version])
+  @@index([status])
+  @@index([goalId])
+  @@index([familyKey])
+}
+
+model LearningPathStep {
+  id              String   @id @default(cuid())
+  pathId          String
+  order           Int
+  /// foundation | intermediate | application | deep
+  phase           String   @default("intermediate")
+  title           String
+  objective       String?
+  bookmarkId      String?
+  curriculumId    String?
+  reason          String?
+  evidenceSource  String?  // vault path, edge id, os-taxonomy id, etc.
+  evidenceKind    String?  // prereq | source | os_taxonomy | manual | ai
+  estimatedMin    Int      @default(15)
+  path            LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  bookmark        Bookmark? @relation(fields: [bookmarkId], references: [id], onDelete: SetNull)
+  progress        LearningStepProgress[]
+
+  @@unique([pathId, order])
+  @@index([pathId])
+  @@index([bookmarkId])
+}
+
+/// Single-user enrollment + resume cursor.
+model LearningEnrollment {
+  id               String   @id @default(cuid())
+  pathId           String
+  status           String   @default("active") // active | paused | completed
+  resumeStepOrder  Int      @default(1)
+  lastUnitTab      String?  // lessons | exercises | quiz | ask
+  masteryScore     Float    @default(0)
+  startedAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  completedAt      DateTime?
+  path             LearningPath @relation(fields: [pathId], references: [id], onDelete: Cascade)
+  stepProgress     LearningStepProgress[]
+  attempts         LearningAttempt[]
+
+  @@index([pathId])
+  @@index([status])
+}
+
+/// Evidence-based progress per step (not page views alone).
+model LearningStepProgress {
+  id             String   @id @default(cuid())
+  enrollmentId   String
+  stepId         String
+  status         String   @default("not_started") // not_started | in_progress | lesson_done | quiz_passed | mastered
+  lessonsDone    Int      @default(0)
+  lessonsTotal   Int      @default(0)
+  quizCorrect    Int      @default(0)
+  quizTotal      Int      @default(0)
+  evidenceScore  Float    @default(0) // 0..1 weighted evidence
+  lastActivityAt DateTime @default(now())
+  enrollment     LearningEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  step           LearningPathStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  @@unique([enrollmentId, stepId])
+  @@index([enrollmentId])
+  @@index([stepId])
+}
+
+model LearningAttempt {
+  id            String   @id @default(cuid())
+  enrollmentId  String
+  stepId        String?
+  kind          String   // quiz | exercise | card
+  targetId      String?  // quiz item / exercise / card id
+  correct       Boolean?
+  response      String?
+  feedback      String?
+  createdAt     DateTime @default(now())
+  enrollment    LearningEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@index([enrollmentId, createdAt])
+}
+
+model LearningEvent {
+  id        String   @id @default(cuid())
+  pathId    String?
+  kind      String   // goal_created | path_ready | lesson_complete | quiz_attempt | resume | card_review
+  payload   String?  // JSON
+  createdAt DateTime @default(now())
+  path      LearningPath? @relation(fields: [pathId], references: [id], onDelete: SetNull)
+
+  @@index([pathId, createdAt])
+  @@index([kind])
+}
+
+/// Official X API import jobs (not cookie GraphQL).
+model XSyncJob {
+  id            String   @id @default(cuid())
+  kind          String   // window_7d | backfill_60d | manual_file
+  status        String   @default("pending") // pending | running | paused | done | error | cancelled
+  windowDays    Int      @default(7)
+  cursor        String?
+  cutoffAt      DateTime?
+  found         Int      @default(0)
+  created       Int      @default(0)
+  duplicated    Int      @default(0)
+  updated       Int      @default(0)
+  inaccessible  Int      @default(0)
+  errors        Int      @default(0)
+  errorMessage  String?
+  estimateReads Int?
+  cancelRequested Boolean @default(false)
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  rawMeta       String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([status])
+  @@index([kind])
 }

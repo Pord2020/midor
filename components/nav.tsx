@@ -23,6 +23,7 @@ import {
   Bookmark,
   Menu,
   X,
+  GraduationCap,
 } from 'lucide-react'
 
 interface NavItem {
@@ -34,6 +35,7 @@ interface NavItem {
 const PRIMARY: NavItem[] = [
   { href: '/', label: 'Inicio', icon: LayoutDashboard },
   { href: '/ask', label: 'Preguntar', icon: MessageSquare },
+  { href: '/learn', label: 'Aprendizaje', icon: GraduationCap },
   { href: '/feed', label: 'Feed de estudio', icon: Brain },
   { href: '/paths', label: 'Rutas', icon: Route },
   { href: '/paths/universe', label: 'Universo 3D', icon: Network },

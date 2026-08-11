@@ -146,8 +146,11 @@ export default function CurriculumPage() {
           módulo (no el Ask global).
         </p>
         <div className="flex flex-wrap gap-2 mt-4">
+          <Link href="/learn" className="apple-btn apple-btn-secondary text-xs">
+            ← Aprendizaje
+          </Link>
           <Link href={`/feed?focus=${bookmarkId}`} className="apple-btn apple-btn-secondary text-xs">
-            ← Feed
+            Feed
           </Link>
           <Link href={`/nodes/${bookmarkId}`} className="apple-btn apple-btn-secondary text-xs">
             Fuente original
