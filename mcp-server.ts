@@ -1,13 +1,13 @@
 #!/usr/bin/env npx tsx
 /**
- * Siftly MCP Server
- * Exposes your bookmarks as tools Claude can use during any coding session.
+ * @deprecated Legacy Siftly-era MCP (SQL LIKE, bookmarks only).
+ * Product server is **midor**: `npx tsx scripts/mcp/midor-mcp.ts`
+ * See docs/ops/MCP.md. The name "siftly" is kept only for migration compatibility.
  *
- * Usage: add to ~/.claude/claude_desktop_config.json or settings.json
- *   "siftly": {
- *     "command": "npx",
- *     "args": ["tsx", "/path/to/Siftly/mcp-server.ts"]
- *   }
+ * Prefer:
+ *   MIDOR_DB_PATH=... MIDOR_VAULT_PATH=... npx tsx scripts/mcp/midor-mcp.ts
+ *
+ * Legacy config may still point here; tools remain for compatibility but are not the product surface.
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
