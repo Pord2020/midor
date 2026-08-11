@@ -1,0 +1,16 @@
+[
+  {
+    "id": "map-simce-mat-01",
+    "program": "SIMCE",
+    "oaId": "OA-MAT-02",
+    "layer": "derived-alignment",
+    "note": "Mapping de evaluación — NUNCA convertir en prerrequisito de ruta"
+  },
+  {
+    "id": "map-paes-len-01",
+    "program": "PAES",
+    "oaId": "OA-LEN-02",
+    "layer": "derived-alignment",
+    "note": "Mapping de evaluación — no entra al DAG curricular"
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "prog-mat-aditiva",
+    "title": "Hebra aditiva temprana",
+    "area": "Matemática",
+    "oaIds": ["OA-MAT-01", "OA-MAT-02", "OA-MAT-03"],
+    "layer": "derived-progression",
+    "reviewStatus": "pending_review"
+  },
+  {
+    "id": "prog-len-lectura",
+    "title": "Hebra comprensión lectora",
+    "area": "Lenguaje",
+    "oaIds": ["OA-LEN-01", "OA-LEN-02"],
+    "layer": "derived-progression",
+    "reviewStatus": "accepted"
+  }
+]

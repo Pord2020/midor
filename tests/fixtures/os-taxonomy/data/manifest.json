@@ -1,0 +1,63 @@
+{
+  "version": "fixture-v1",
+  "datasetVersion": "sha256:fixture00000000000000000000000000000000000000000000000000000001",
+  "generatedAt": "2026-08-11T00:00:00.000Z",
+  "source": "Midor synthetic OS Taxonomy fixture (not MINEDUC)",
+  "note": "Capas portables de prueba. official-assessment nunca entra al DAG de prerrequisitos.",
+  "layers": {
+    "official-curriculum": [
+      "topics.json",
+      "programas.json"
+    ],
+    "official-assessment": [],
+    "derived-progression": [
+      "dependencies.json",
+      "learning-progressions.json"
+    ],
+    "derived-alignment": [
+      "assessment-mappings.json"
+    ],
+    "pedagogical-design": [
+      "pathway-mallas.json",
+      "diagnostic-tasks.json"
+    ],
+    "human-review": []
+  },
+  "files": [
+    {
+      "name": "data/topics.json",
+      "sha256": "8d2ea61cdef8445acd7707a51bc72d8a4f638955147c6b52d27330ab42cdbe4d",
+      "bytes": 843
+    },
+    {
+      "name": "data/dependencies.json",
+      "sha256": "c8d7b9b89cb9c9ccbfcf4c4c6b93b0fc1f17c5bae8755a41d2538f355721d2b6",
+      "bytes": 396
+    },
+    {
+      "name": "data/learning-progressions.json",
+      "sha256": "45d4f1b15e076990690e975fd8fa635588e94de5b1d66f188bbf738004702cd1",
+      "bytes": 449
+    },
+    {
+      "name": "data/assessment-mappings.json",
+      "sha256": "c5ea9d3409c91f608a6decaf24b2556cbcb986673a93452844d9b1945d271823",
+      "bytes": 395
+    },
+    {
+      "name": "data/pathway-mallas.json",
+      "sha256": "c104bb40becf6dd0aa332bca5099d35c8136ad7eb4b44ef88233a365140260de",
+      "bytes": 171
+    },
+    {
+      "name": "data/diagnostic-tasks.json",
+      "sha256": "62c5901275d0f04a1b8f627d996a3ee390b7826824635d7fcd44b83acf058b00",
+      "bytes": 142
+    },
+    {
+      "name": "data/programas.json",
+      "sha256": "9d566166258c56adc10288f87b27a7f240d14aafc6bac618c4b6f654094e522f",
+      "bytes": 112
+    }
+  ]
+}

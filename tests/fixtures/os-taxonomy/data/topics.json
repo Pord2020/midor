@@ -1,0 +1,37 @@
+[
+  {
+    "id": "OA-MAT-01",
+    "title": "Números naturales y conteo",
+    "nivel": "1° básico",
+    "area": "Matemática",
+    "asignatura": "Matemática"
+  },
+  {
+    "id": "OA-MAT-02",
+    "title": "Adición y sustracción",
+    "nivel": "1° básico",
+    "area": "Matemática",
+    "asignatura": "Matemática"
+  },
+  {
+    "id": "OA-MAT-03",
+    "title": "Resolución de problemas aditivos",
+    "nivel": "2° básico",
+    "area": "Matemática",
+    "asignatura": "Matemática"
+  },
+  {
+    "id": "OA-LEN-01",
+    "title": "Comprensión lectora literal",
+    "nivel": "1° básico",
+    "area": "Lenguaje",
+    "asignatura": "Lenguaje y Comunicación"
+  },
+  {
+    "id": "OA-LEN-02",
+    "title": "Inferencias simples en textos",
+    "nivel": "2° básico",
+    "area": "Lenguaje",
+    "asignatura": "Lenguaje y Comunicación"
+  }
+]
