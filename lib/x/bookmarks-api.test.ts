@@ -136,4 +136,79 @@ describe('X bookmarks API', () => {
       (e: unknown) => e instanceof XRateLimitError && e.retryAfterMs === 2000,
     )
   })
+
+  it('maps 401/403 to XAuthError', async () => {
+    const { fetchBookmarksPage, XAuthError } = await import('./bookmarks-api')
+    for (const status of [401, 403]) {
+      await assert.rejects(
+        () =>
+          fetchBookmarksPage({
+            accessToken: 't',
+            userId: 'u',
+            fetchImpl: async () => new Response('no', { status }),
+          }),
+        (e: unknown) => e instanceof XAuthError,
+      )
+    }
+  })
+
+  it('surfaces 5xx as Error', async () => {
+    const { fetchBookmarksPage } = await import('./bookmarks-api')
+    await assert.rejects(
+      () =>
+        fetchBookmarksPage({
+          accessToken: 't',
+          userId: 'u',
+          fetchImpl: async () => new Response('boom', { status: 503 }),
+        }),
+      /503/,
+    )
+  })
+
+  it('resumes from cursor after simulated crash', async () => {
+    const now = Date.now()
+    const recent = new Date(now - 1 * 86400000).toISOString()
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.includes('pagination_token=resume_tok')) {
+        return Response.json(
+          page([{ id: 't9', text: 'after-resume', author_id: 'u1', created_at: recent }]),
+        )
+      }
+      return Response.json(
+        page(
+          [{ id: 't8', text: 'before', author_id: 'u1', created_at: recent }],
+          'resume_tok',
+        ),
+      )
+    }
+    const seen: string[] = []
+    // First run — stop after page 1 by maxPages
+    await iterateBookmarks({
+      accessToken: 'tok',
+      userId: 'u1',
+      cutoffAt: new Date(now - 7 * 86400000),
+      maxPages: 1,
+      fetchImpl,
+      sleep: async () => {},
+      onPage: async (_p, n) => {
+        for (const x of n) seen.push(x.sourceId)
+      },
+    })
+    assert.deepEqual(seen, ['t8'])
+    // Resume with cursor
+    const r2 = await iterateBookmarks({
+      accessToken: 'tok',
+      userId: 'u1',
+      cutoffAt: new Date(now - 7 * 86400000),
+      startCursor: 'resume_tok',
+      fetchImpl,
+      sleep: async () => {},
+      onPage: async (_p, n) => {
+        for (const x of n) seen.push(x.sourceId)
+      },
+    })
+    assert.ok(seen.includes('t9'))
+    assert.ok(r2.stoppedReason === 'end' || r2.stoppedReason === 'cutoff')
+  })
 })

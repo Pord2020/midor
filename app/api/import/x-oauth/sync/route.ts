@@ -36,6 +36,8 @@ export async function POST(req: NextRequest) {
       jobId?: string
       /** JSON string of official-like export — only for local/manual import */
       payloadJson?: string
+      payload?: string
+      fileName?: string
     }
 
     if (body.action === 'estimate') {
@@ -48,15 +50,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ job })
     }
 
-    if (body.action === 'manual_json' && body.payloadJson) {
-      if (!body.confirm) {
-        return NextResponse.json(
-          { error: 'confirm=true requerido para importar' },
-          { status: 400 },
-        )
+    if (body.action === 'manual_json') {
+      const raw = body.payloadJson ?? body.payload
+      if (!raw?.trim()) {
+        return NextResponse.json({ error: 'payload JSON requerido' }, { status: 400 })
       }
+      // File upload from UI is already an explicit user action — confirm default true for payload body
       const tmp = path.join(os.tmpdir(), `midor-x-manual-${Date.now()}.json`)
-      fs.writeFileSync(tmp, body.payloadJson, { mode: 0o600 })
+      fs.writeFileSync(tmp, raw, { mode: 0o600 })
       try {
         const job = await importFromManualFile(tmp)
         return NextResponse.json({ job })

@@ -80,6 +80,26 @@ export default function XImportPanel() {
     })
   }
 
+  async function runManualFile(file: File) {
+    setBusy(true)
+    setError('')
+    try {
+      const text = await file.text()
+      const res = await fetch('/api/import/x-oauth/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'manual_json', payload: text, fileName: file.name }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Import manual falló')
+      setJob(data.job)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <section className="glass-thin rounded-2xl p-5 space-y-3" aria-labelledby="x-import-heading">
       <h2 id="x-import-heading" className="font-semibold flex items-center gap-2">
@@ -180,17 +200,63 @@ export default function XImportPanel() {
       )}
 
       {job && (
-        <div className="text-xs text-[var(--apple-label-secondary)] space-y-1">
+        <div
+          className="text-xs text-[var(--apple-label-secondary)] space-y-1"
+          role="status"
+          aria-live="polite"
+        >
           <p>
-            Job {job.kind}: <strong>{job.status}</strong>
+            Job {job.kind}: <strong>{jobStatusLabel(job)}</strong>
           </p>
           <p>
             encontrados {job.found} · nuevos {job.created} · duplicados {job.duplicated} ·
             actualizados {job.updated} · inaccesibles {job.inaccessible} · errores {job.errors}
           </p>
           {job.errorMessage && <p className="text-red-300">{job.errorMessage}</p>}
+          {job.status === 'done' && job.errors === 0 && (
+            <p className="text-emerald-400/90">Sincronización completa (job done, sin errores).</p>
+          )}
+          {(job.status === 'error' || job.status === 'cancelled' || (job.status === 'done' && job.errors > 0)) && (
+            <p className="text-amber-300">
+              No se considera sincronización completa: estado {job.status}
+              {job.errors > 0 ? ` con ${job.errors} error(es)` : ''}.
+            </p>
+          )}
+          {job.status === 'running' || job.status === 'paused' || job.status === 'pending' ? (
+            <p className="text-amber-200/90">En curso o parcial — aún no digas “sincronizado”.</p>
+          ) : null}
         </div>
       )}
+
+      <div className="rounded-xl border border-[var(--apple-separator)]/40 p-3 space-y-2">
+        <p className="text-xs font-medium">Importación manual (export JSON)</p>
+        <p className="text-[11px] text-[var(--apple-label-tertiary)]">
+          Alternativa a la API oficial. No usa OAuth ni cookies. Formato: array de tweets o{' '}
+          <code className="text-[10px]">{`{ data: [...] }`}</code>.
+        </p>
+        <input
+          type="file"
+          accept="application/json,.json"
+          className="block w-full text-xs"
+          aria-label="Archivo JSON de bookmarks de X"
+          disabled={busy}
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void runManualFile(f)
+          }}
+        />
+      </div>
     </section>
   )
+}
+
+function jobStatusLabel(job: Job): string {
+  if (job.status === 'done' && job.errors === 0) return 'completado'
+  if (job.status === 'done' && job.errors > 0) return 'parcial con errores'
+  if (job.status === 'error') return 'fallido'
+  if (job.status === 'cancelled') return 'cancelado'
+  if (job.status === 'running') return 'en curso'
+  if (job.status === 'paused') return 'pausado (p. ej. rate limit)'
+  if (job.status === 'pending') return 'pendiente'
+  return job.status
 }
