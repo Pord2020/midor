@@ -524,31 +524,108 @@ export function createMidorServer() {
     },
   )
 
-  // Health
+  server.tool(
+    'midor_list_learning_paths',
+    'Lista rutas de aprendizaje (ready/draft/error) con paginación.',
+    {
+      limit: z.number().min(1).max(MAX_ROWS).default(10),
+      offset: z.number().min(0).default(0),
+      status: z.string().optional(),
+    },
+    async ({ limit, offset, status }) => {
+      const d = getDb()
+      if (!tableExists(d, 'LearningPath')) {
+        return textResult('Esquema de rutas no migrado (DB vacía o antigua)')
+      }
+      const lim = Math.min(MAX_ROWS, limit ?? 10)
+      const off = offset ?? 0
+      const rows = status
+        ? (d.prepare(
+            `SELECT id, title, status, version, familyKey, level, summary FROM LearningPath WHERE status = ? ORDER BY updatedAt DESC LIMIT ? OFFSET ?`,
+          ).all(status, lim, off) as Array<Record<string, unknown>>)
+        : (d.prepare(
+            `SELECT id, title, status, version, familyKey, level, summary FROM LearningPath ORDER BY updatedAt DESC LIMIT ? OFFSET ?`,
+          ).all(lim, off) as Array<Record<string, unknown>>)
+      if (!rows.length) return textResult('Sin rutas de aprendizaje')
+      return textResult(
+        rows
+          .map(
+            (r) =>
+              `- ${r.id}: ${r.title} (v${r.version}, ${r.status}, ${r.level})\n  ${String(r.summary ?? '').slice(0, 160)}`,
+          )
+          .join('\n'),
+      )
+    },
+  )
+
+  server.tool(
+    'midor_taxonomy_provenance',
+    'Explica procedencia y política de una recomendación OS Taxonomy (checksum, capas, nunca SIMCE/PAES como prereq).',
+    {
+      oaId: z.string().optional(),
+      layer: z.string().optional(),
+    },
+    async ({ oaId, layer }) => {
+      try {
+        const { explainRecommendationProvenance, getTaxonomyStatus, explainFoundation } =
+          await import('../os-taxonomy/adapter')
+        const st = getTaxonomyStatus()
+        const lines = [
+          '# Taxonomy provenance',
+          explainRecommendationProvenance({
+            oaId,
+            layer,
+            checksum: st.available ? String(st.datasetVersion ?? '') : undefined,
+          }),
+          `status: ${JSON.stringify(st)}`,
+        ]
+        if (oaId && st.available) {
+          const exp = await explainFoundation(oaId)
+          lines.push('', '## Foundations', JSON.stringify(exp, null, 2))
+        }
+        return textResult(lines.join('\n'))
+      } catch (e) {
+        return textResult(
+          `Taxonomy no disponible: ${e instanceof Error ? e.message : String(e)}`,
+        )
+      }
+    },
+  )
+
+  // Health — no absolute secret paths in default output
   server.tool(
     'midor_health',
-    'Self-test del servidor MCP Midor.',
-    {},
-    async () => {
+    'Self-test del servidor MCP Midor (sin secretos ni rutas sensibles completas).',
+    {
+      verbose: z.boolean().optional().describe('Si true, incluye basenames de db/vault'),
+    },
+    async ({ verbose }) => {
       try {
-        const d = getDb()
-        const n = (d.prepare('SELECT COUNT(*) as n FROM Bookmark').get() as { n: number }).n
-        return textResult(
-          JSON.stringify(
-            {
-              ok: true,
-              server: 'midor',
-              version: '1.0.0',
-              db: resolveDbPath(),
-              vault: resolveVaultPath(),
-              nodes: n,
-              writeTools: false,
-              legacyAlias: 'siftly→midor (compat name only, not product brand)',
-            },
-            null,
-            2,
-          ),
-        )
+        let nodes = 0
+        let dbOk = false
+        try {
+          const d = getDb()
+          nodes = (d.prepare('SELECT COUNT(*) as n FROM Bookmark').get() as { n: number }).n
+          dbOk = true
+        } catch {
+          dbOk = false
+        }
+        const vault = resolveVaultPath()
+        const payload: Record<string, unknown> = {
+          ok: dbOk || Boolean(vault),
+          server: 'midor',
+          version: '1.1.0',
+          dbAvailable: dbOk,
+          vaultConfigured: Boolean(vault),
+          nodes,
+          writeTools: false,
+          legacyAlias: 'siftly→midor (compat name only, not product brand)',
+        }
+        if (verbose) {
+          payload.dbBasename = path.basename(resolveDbPath())
+          payload.vaultBasename = vault ? path.basename(vault) : null
+        }
+        return textResult(JSON.stringify(payload, null, 2))
       } catch (e) {
         return textResult(
           JSON.stringify({

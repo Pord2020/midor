@@ -29,17 +29,21 @@ Self-test (sin cliente):
 MIDOR_DB_PATH=… npm run mcp:self-test
 ```
 
-## Herramientas
+## Herramientas (solo lectura)
 
-- `midor_health` — self-test
+- `midor_health` — self-test (sin secretos; basenames opcionales con `verbose`)
 - `midor_get_context` — orientación del brain
-- `midor_search_nodes` — búsqueda parametrizada / FTS
+- `midor_search_nodes` — búsqueda parametrizada / FTS (límite ≤30)
 - `midor_read_node` — metadata + vault confirm
 - `midor_get_related` — prereqs / wikilinks
+- `midor_list_learning_paths` — listado paginado de rutas
 - `midor_get_learning_path` — ruta + progreso
 - `midor_get_due_learning` — due + continuar
 - `midor_list_weeklies` / `midor_read_weekly`
+- `midor_taxonomy_provenance` — capas, checksum, política (SIMCE/PAES ≠ prereq)
 - `midor_find_for_project`
+
+No hay tools de escritura destructiva en esta oleada.
 
 ## Instalación Codex (sintaxis real)
 
