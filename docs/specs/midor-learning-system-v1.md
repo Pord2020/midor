@@ -1,8 +1,8 @@
 # Spec: Midor Learning System v1
 
-**Versión:** 1.0  
-**Fecha:** 2026-08-11  
-**Rama:** `grok/midor-learning-x-mcp-20260811`  
+**Versión:** 1.0
+**Fecha:** 2026-08-11
+**Rama:** `grok/midor-learning-x-mcp-20260811`
 **Base:** 0.1.7 (`2e083df`)
 
 ## 1. Problema
@@ -16,7 +16,7 @@ Midor acumula conocimiento del Second Brain (vault Markdown + índice SQLite) pe
 | `/learn` | **Inaccesible** — redirige a `/feed` |
 | `/learn/[bookmarkId]` | Parcial — currículum por nodo (lecciones/ejercicios/quiz/tutor) |
 | Digest `/digest` | Parcial — solo última edición, portada breve, sin archivo |
-| MCP `mcp-server.ts` | Legacy Siftly — SQL LIKE inseguro, solo bookmarks |
+| MCP `mcp-server.ts` | Legacy 0.1.7 — solo bookmarks; reemplazado en 0.1.8 |
 | Sync X | **Inseguro/frágil** — cookies `auth_token`/`ct0` + GraphQL interno |
 | Currículo Chile | Externo, solo lectura — no integrado |
 
@@ -116,7 +116,7 @@ Ver `docs/qa/midor-learning-x-mcp-validation.md`. No se declara éxito por build
 | `LearningCard` + SM-2 | SRS | Funcional (API; UI débil) |
 | `PrerequisiteEdge` | Prereqs | Funcional |
 | `/digest` | Última edición | Parcial |
-| `mcp-server.ts` | SQL bookmarks | Legacy (Siftly) |
+| `mcp-server.ts` | Alias al servidor Midor actual | Compatibilidad sin tools legacy |
 | `/api/import/live` | Sync cookies X | Deprecar |
 | Settings X OAuth fields | Solo client id/secret | Preparado, sin flujo |
 

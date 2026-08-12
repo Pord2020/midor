@@ -446,7 +446,7 @@ model LearningEnrollment {
   stepProgress     LearningStepProgress[]
   attempts         LearningAttempt[]
 
-  @@index([pathId])
+  @@unique([pathId])
   @@index([status])
 }
 
@@ -467,6 +467,8 @@ model LearningStepProgress {
   lastDifficulty String?
   /// consecutive incorrect quiz/exercise streak (for reinforcement)
   errorStreak    Int      @default(0)
+  /// durable evidence that the learner applied the concept to a concrete case
+  hasApplication Boolean  @default(false)
   lastActivityAt DateTime @default(now())
   enrollment     LearningEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
   step           LearningPathStep @relation(fields: [stepId], references: [id], onDelete: Cascade)

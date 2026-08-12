@@ -1,0 +1,19 @@
+{
+  "all": true,
+  "src": ["lib"],
+  "include": ["lib/**/*.ts"],
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.property.test.ts",
+    "**/__tests__/**",
+    "lib/**/*.d.ts",
+    "node_modules/**"
+  ],
+  "excludeNodeModules": true,
+  "reporter": ["text", "text-summary", "json", "json-summary", "html", "lcov"],
+  "report-dir": "coverage",
+  "temp-directory": "coverage/tmp",
+  "check-coverage": false,
+  "skip-full": false,
+  "allowExternal": false
+}

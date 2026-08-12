@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS "LearningEnrollment" (
     "completedAt" DATETIME,
     CONSTRAINT "LearningEnrollment_pathId_fkey" FOREIGN KEY ("pathId") REFERENCES "LearningPath" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
-CREATE INDEX IF NOT EXISTS "LearningEnrollment_pathId_idx" ON "LearningEnrollment"("pathId");
+CREATE UNIQUE INDEX IF NOT EXISTS "LearningEnrollment_pathId_key" ON "LearningEnrollment"("pathId");
 CREATE INDEX IF NOT EXISTS "LearningEnrollment_status_idx" ON "LearningEnrollment"("status");
 
 CREATE TABLE IF NOT EXISTS "LearningStepProgress" (

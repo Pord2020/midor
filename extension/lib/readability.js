@@ -374,7 +374,7 @@ Readability.prototype = {
       // Otherwise, resolve against base URI:
       try {
         return new URL(uri, baseURI).href;
-      } catch (ex) {
+      } catch {
         // Something went wrong, just return the original:
       }
       return uri;
@@ -471,7 +471,7 @@ Readability.prototype = {
       // If they had an element with id "title" in their HTML
       if (typeof curTitle !== "string")
         curTitle = origTitle = this._getInnerText(doc.getElementsByTagName("title")[0]);
-    } catch (e) {/* ignore exceptions setting the title. */}
+    } catch {/* ignore exceptions setting the title. */}
 
     var titleHadHierarchicalSeparators = false;
     function wordCount(str) {
@@ -647,7 +647,7 @@ Readability.prototype = {
     for (var i = 0; i < node.attributes.length; i++) {
       try {
         replacement.setAttribute(node.attributes[i].name, node.attributes[i].value);
-      } catch (ex) {
+      } catch {
         /* it's possible for setAttribute() to throw if the attribute name
          * isn't a valid XML Name. Such attributes can however be parsed from
          * source in HTML docs, see https://github.com/whatwg/html/issues/4275,

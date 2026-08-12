@@ -100,7 +100,7 @@ export default function UniversePage() {
                 href="https://withmarble.com/curriculum/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[var(--apple-purple)] hover:underline"
+                className="text-[var(--apple-purple)] underline underline-offset-2"
               >
                 Marble curriculum
               </a>

@@ -1,25 +1,16 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  dedupeBySourceId,
   estimateBookmarkCost,
+  fetchBookmarksPage,
   iterateBookmarks,
+  mergeImportBatches,
   normalizeTweet,
   XRateLimitError,
   type XBookmarkTweet,
 } from './bookmarks-api'
-
-/** Pure helper mirrored from oauth.mergeRefreshedTokens (avoid loading prisma in unit test). */
-function mergeRefreshedTokens(
-  prev: { accessToken: string; refreshToken: string; userId?: string },
-  next: { access_token: string; refresh_token?: string; expires_in?: number },
-) {
-  return {
-    access_token: next.access_token,
-    refresh_token: next.refresh_token ?? prev.refreshToken,
-    expires_in: next.expires_in,
-    userId: prev.userId,
-  }
-}
+import { mergeRefreshedTokens } from './oauth-pure'
 
 function page(tweets: XBookmarkTweet[], next?: string) {
   return {
@@ -165,6 +156,87 @@ describe('X bookmarks API', () => {
     )
   })
 
+  it('stops on rate_limit_exhausted after budget', async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls++
+      return new Response('rate', {
+        status: 429,
+        headers: { 'retry-after': '1' },
+      })
+    }
+    const r = await iterateBookmarks({
+      accessToken: 'tok',
+      userId: 'u1',
+      cutoffAt: new Date(Date.now() - 7 * 86400000),
+      fetchImpl,
+      sleep: async () => {},
+      maxRetries: 1,
+      maxRetryBudgetMs: 500,
+    })
+    assert.equal(r.stoppedReason, 'rate_limit_exhausted')
+    assert.ok(calls >= 1)
+  })
+
+  it('stops at cutoff when all tweets older', async () => {
+    const old = new Date(Date.now() - 30 * 86400000).toISOString()
+    // Provide next_token so loop reaches olderCount === length branch (not end)
+    const fetchImpl: typeof fetch = async () =>
+      Response.json(
+        page([{ id: 'old1', text: 'viejo', author_id: 'u1', created_at: old }], 'more'),
+      )
+    const r = await iterateBookmarks({
+      accessToken: 'tok',
+      userId: 'u1',
+      cutoffAt: new Date(Date.now() - 7 * 86400000),
+      fetchImpl,
+      sleep: async () => {},
+    })
+    assert.equal(r.stoppedReason, 'cutoff')
+  })
+
+  it('respects abort signal cancel', async () => {
+    const ac = new AbortController()
+    ac.abort()
+    const r = await iterateBookmarks({
+      accessToken: 'tok',
+      userId: 'u1',
+      cutoffAt: new Date(Date.now() - 7 * 86400000),
+      signal: ac.signal,
+      fetchImpl: async () => Response.json(page([])),
+      sleep: async () => {},
+    })
+    assert.equal(r.stoppedReason, 'cancelled')
+  })
+
+  it('aborts an in-flight bookmarks request', async () => {
+    const ac = new AbortController()
+    let started!: () => void
+    const didStart = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      started()
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Aborted', 'AbortError')),
+          { once: true },
+        )
+      })
+    }
+    const pending = iterateBookmarks({
+      accessToken: 'tok',
+      userId: 'u1',
+      cutoffAt: new Date(Date.now() - 7 * 86400000),
+      signal: ac.signal,
+      fetchImpl,
+    })
+    await didStart
+    ac.abort()
+    assert.equal((await pending).stoppedReason, 'cancelled')
+  })
+
   it('resumes from cursor after simulated crash', async () => {
     const now = Date.now()
     const recent = new Date(now - 1 * 86400000).toISOString()
@@ -210,5 +282,144 @@ describe('X bookmarks API', () => {
     })
     assert.ok(seen.includes('t9'))
     assert.ok(r2.stoppedReason === 'end' || r2.stoppedReason === 'cutoff')
+  })
+
+  it('uses response fallbacks and the global fetch boundary without leaking auth', async () => {
+    const original = globalThis.fetch
+    let requested = ''
+    globalThis.fetch = (async (input, init) => {
+      requested = String(input)
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer token')
+      return Response.json({})
+    }) as typeof fetch
+    try {
+      const result = await fetchBookmarksPage({
+        accessToken: 'token',
+        userId: 'user/with slash',
+        maxResults: 999,
+      })
+      assert.deepEqual(result.tweets, [])
+      assert.equal(result.resultCount, 0)
+      assert.equal(result.nextToken, null)
+      assert.equal(result.users.size, 0)
+      assert.equal(result.media.size, 0)
+      assert.match(requested, /users\/user%2Fwith%20slash\/bookmarks/)
+      assert.match(requested, /max_results=100/)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('normalizes note tweets and both media URL variants without an author', () => {
+    const normalized = normalizeTweet(
+      {
+        id: 'media-1',
+        text: 'short',
+        note_tweet: { text: 'long-form text' },
+        attachments: { media_keys: ['direct', 'preview', 'missing'] },
+      },
+      new Map(),
+      new Map([
+        ['direct', { media_key: 'direct', url: 'https://cdn.example/direct.jpg' }],
+        ['preview', { media_key: 'preview', preview_image_url: 'https://cdn.example/preview.jpg' }],
+      ]),
+    )
+    assert.equal(normalized.text, 'long-form text')
+    assert.equal(normalized.authorHandle, null)
+    assert.equal(normalized.url, 'https://x.com/i/web/status/media-1')
+    assert.deepEqual(normalized.mediaUrls, [
+      'https://cdn.example/direct.jpg',
+      'https://cdn.example/preview.jpg',
+    ])
+  })
+
+  it('honors shouldCancel before issuing a request', async () => {
+    let calls = 0
+    const result = await iterateBookmarks({
+      accessToken: 'token',
+      userId: 'u1',
+      cutoffAt: new Date(0),
+      shouldCancel: async () => true,
+      fetchImpl: async () => {
+        calls++
+        return Response.json(page([]))
+      },
+    })
+    assert.equal(result.stoppedReason, 'cancelled')
+    assert.equal(calls, 0)
+  })
+
+  it('cancels rate-limit backoff instead of waiting out Retry-After', async () => {
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    const result = await iterateBookmarks({
+      accessToken: 'token',
+      userId: 'u1',
+      cutoffAt: new Date(0),
+      signal: controller.signal,
+      fetchImpl: async () => {
+        setTimeout(() => controller.abort(), 5)
+        return new Response('rate', { status: 429, headers: { 'retry-after': '10' } })
+      },
+    })
+    assert.equal(result.stoppedReason, 'cancelled')
+    assert.ok(Date.now() - startedAt < 1_000)
+  })
+
+  it('retries a transient 5xx and cancels an aborting retry sleep', async () => {
+    let calls = 0
+    const recovered = await iterateBookmarks({
+      accessToken: 'token',
+      userId: 'u1',
+      cutoffAt: new Date(0),
+      fetchImpl: async () => {
+        calls++
+        return calls === 1
+          ? new Response('temporary', { status: 502 })
+          : Response.json(page([]))
+      },
+      sleep: async () => {},
+    })
+    assert.equal(recovered.stoppedReason, 'end')
+    assert.equal(calls, 2)
+
+    const cancelled = await iterateBookmarks({
+      accessToken: 'token',
+      userId: 'u1',
+      cutoffAt: new Date(0),
+      fetchImpl: async () => new Response('temporary', { status: 503 }),
+      sleep: async () => {
+        throw new DOMException('Aborted', 'AbortError')
+      },
+    })
+    assert.equal(cancelled.stoppedReason, 'cancelled')
+  })
+
+  it('surfaces non-Error transport failures unchanged', async () => {
+    await assert.rejects(
+      () =>
+        iterateBookmarks({
+          accessToken: 'token',
+          userId: 'u1',
+          cutoffAt: new Date(0),
+          fetchImpl: async () => {
+            throw 'socket closed'
+          },
+        }),
+      (error: unknown) => error === 'socket closed',
+    )
+  })
+
+  it('deduplicates first occurrence and merges batches with last-write-wins', () => {
+    const first = normalizeTweet({ id: 'same', text: 'first' }, new Map(), new Map())
+    const second = normalizeTweet({ id: 'same', text: 'second' }, new Map(), new Map())
+    const other = normalizeTweet({ id: 'other', text: 'other' }, new Map(), new Map())
+    assert.deepEqual(dedupeBySourceId([first, second, other]).map((item) => item.text), [
+      'first',
+      'other',
+    ])
+    const merged = mergeImportBatches([[first, other], [second]])
+    assert.equal(merged.size, 2)
+    assert.equal(merged.get('same')?.text, 'second')
   })
 })

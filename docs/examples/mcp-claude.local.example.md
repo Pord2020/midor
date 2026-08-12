@@ -5,9 +5,10 @@
 cat > /tmp/midor-mcp-wrapper.sh <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-export MIDOR_DB_PATH="${MIDOR_DB_PATH:-$PWD/prisma/dev.db}"
-export MIDOR_VAULT_PATH="${MIDOR_VAULT_PATH:-$PWD/vault}"
-cd /ABS/PATH/midor-studio
+ROOT="/ABS/PATH/midor-studio"
+export MIDOR_DB_PATH="${MIDOR_DB_PATH:-/ABS/PATH/test-or-app-data/midor.db}"
+export MIDOR_VAULT_PATH="${MIDOR_VAULT_PATH:-$ROOT/vault}"
+cd "$ROOT"
 exec npx tsx scripts/mcp/midor-mcp.ts
 EOF
 chmod +x /tmp/midor-mcp-wrapper.sh
@@ -21,7 +22,7 @@ claude mcp list
 claude mcp remove midor-test
 ```
 
-Smoke sin cliente:
+Smoke local sin modificar la configuración de Codex/Claude:
 
 ```bash
 npm run mcp:self-test

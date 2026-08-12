@@ -7,7 +7,6 @@ export type CliModelAlias = 'haiku' | 'sonnet' | 'opus'
 
 export interface ClaudeCliOptions {
   model?: CliModelAlias
-  maxTurns?: number
   timeoutMs?: number
 }
 
@@ -63,9 +62,13 @@ export async function claudePrompt(
   prompt: string,
   options: ClaudeCliOptions = {}
 ): Promise<ClaudeCliResult<string>> {
-  const { model, maxTurns = 1, timeoutMs = 120_000 } = options
+  if (process.env.MIDOR_ENABLE_EXPERIMENTAL_CLI !== '1') {
+    return { success: false, error: 'Experimental Claude CLI bridge is disabled.' }
+  }
+  const { model, timeoutMs = 120_000 } = options
 
-  const args = ['-p', '--output-format', 'json', '--max-turns', String(maxTurns)]
+  // Prompt-only bridge: no Claude Code filesystem or shell tools are exposed.
+  const args = ['-p', '--output-format', 'json', '--tools', '']
   if (model) args.push('--model', model)
   args.push(prompt)
 
@@ -131,6 +134,7 @@ const CLI_CHECK_TTL_MS = 60_000
  * Check if CLI is available (cached for 1 minute, async).
  */
 export async function getCliAvailability(): Promise<boolean> {
+  if (process.env.MIDOR_ENABLE_EXPERIMENTAL_CLI !== '1') return false
   const now = Date.now()
 
   // Return cached value if still valid

@@ -9,8 +9,8 @@ async function main() {
   })
   await prisma.setting.upsert({
     where: { key: 'xaiModel' },
-    create: { key: 'xaiModel', value: 'grok-3' },
-    update: { value: 'grok-3' },
+    create: { key: 'xaiModel', value: 'grok-4.5' },
+    update: { value: 'grok-4.5' },
   })
 
   const s = await indexVault()

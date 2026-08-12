@@ -34,10 +34,12 @@ export async function POST() {
     'anthropicApiKey',
     'openaiApiKey',
     'xaiApiKey',
+    'geminiApiKey',
     'aiProvider',
     'anthropicModel',
     'openaiModel',
     'xaiModel',
+    'geminiModel',
     'vaultPath',
   ])
   const all = await prisma.setting.findMany()

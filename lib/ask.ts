@@ -14,6 +14,7 @@ import {
   resolveAnthropicClient,
 } from '@/lib/claude-cli-auth'
 import { resolveResources, type LinkedResource } from '@/lib/resource'
+import { providerApiKeySetting, type ConfiguredAIProvider } from '@/lib/provider-config'
 
 const SELECT = {
   id: true,
@@ -373,14 +374,9 @@ export async function retrieveNodes(question: string): Promise<NodeRow[]> {
 }
 
 async function resolveProviderKey(
-  provider: 'anthropic' | 'openai' | 'xai',
+  provider: ConfiguredAIProvider,
 ): Promise<string | undefined> {
-  const keyName =
-    provider === 'xai'
-      ? 'xaiApiKey'
-      : provider === 'openai'
-        ? 'openaiApiKey'
-        : 'anthropicApiKey'
+  const keyName = providerApiKeySetting(provider)
   const row = await prisma.setting.findUnique({ where: { key: keyName } })
   return row?.value?.trim() || undefined
 }
@@ -425,8 +421,10 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout:
 export async function streamAskAnswer(params: {
   question: string
   history?: Array<{ role: string; content: string }>
+  /** Restrict the corpus to one verified source (used by first-run tutorial). */
+  sourceId?: string
 }): Promise<Response> {
-  const { question, history = [] } = params
+  const { question, history = [], sourceId } = params
 
   try {
     const { incrMetric } = await import('@/lib/metrics')
@@ -445,9 +443,15 @@ export async function streamAskAnswer(params: {
       }, 10_000)
       let aiAbort: AbortController | null = null
       try {
-        const nodes = await retrieveNodesMulti(question, (msg) => {
-          sendEvent(controller, 'status', msg)
-        })
+        const nodes = sourceId
+          ? await prisma.bookmark.findMany({
+              where: { OR: [{ id: sourceId }, { sourceId }] },
+              select: SELECT,
+              take: 1,
+            })
+          : await retrieveNodesMulti(question, (msg) => {
+              sendEvent(controller, 'status', msg)
+            })
 
         if (nodes.length === 0) {
           sendEvent(controller, 'sources', [])

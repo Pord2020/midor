@@ -1,8 +1,8 @@
 /**
  * Pure note parsing for the Second Brain vault (no DB / FS side effects).
- * Frontmatter via gray-matter (Sprint C).
+ * Frontmatter via js-yaml v4 (sin gray-matter / js-yaml 3.x vulnerable).
  */
-import matter from 'gray-matter'
+import yaml from 'js-yaml'
 
 export interface LinkedResource {
   /** Human label: markdown text, repo name, or derived host/path */
@@ -34,11 +34,40 @@ export interface ParsedNote {
   resources: LinkedResource[]
 }
 
+/**
+ * Split optional YAML frontmatter (--- … ---) and parse with js-yaml ≥4.
+ * No merge keys / omap remote; vault local only. Fail-closed → empty fm.
+ */
 export function stripYaml(raw: string): { fm: Record<string, unknown>; body: string } {
+  if (!raw.startsWith('---')) return { fm: {}, body: raw }
+  // Support --- or ---\r\n after open fence
+  const openEnd = raw.match(/^---\r?\n/)
+  if (!openEnd) {
+    // bare "---" without newline — treat as body
+    const endBare = raw.indexOf('\n---', 3)
+    if (endBare === -1) return { fm: {}, body: raw }
+    return { fm: {}, body: raw.slice(endBare + 4).replace(/^\r?\n/, '') }
+  }
+  const afterOpen = openEnd[0]!.length
+  const closeRe = /\r?\n---[ \t]*\r?\n/
+  const closeMatch = closeRe.exec(raw.slice(afterOpen))
+  if (!closeMatch || closeMatch.index == null) {
+    // unclosed fence → body only (no partial secrets)
+    return { fm: {}, body: raw }
+  }
+  const yamlBlock = raw.slice(afterOpen, afterOpen + closeMatch.index)
+  const body = raw.slice(afterOpen + closeMatch.index + closeMatch[0].length)
   try {
-    const parsed = matter(raw)
-    const fm: Record<string, unknown> = { ...(parsed.data as Record<string, unknown>) }
-    // Normalize tags/aliases to string[]
+    const loaded = yaml.load(yamlBlock, {
+      // schema SAFE: no custom types; merge keys still exist in 4.x but
+      // GHSA high fix is in ≥4.1 / patched; we pin js-yaml@^4.1.0
+      schema: yaml.DEFAULT_SCHEMA,
+      json: true,
+    })
+    const fm: Record<string, unknown> =
+      loaded && typeof loaded === 'object' && !Array.isArray(loaded)
+        ? { ...(loaded as Record<string, unknown>) }
+        : {}
     if (fm.tags != null && !Array.isArray(fm.tags)) {
       fm.tags = String(fm.tags)
         .split(',')
@@ -48,13 +77,9 @@ export function stripYaml(raw: string): { fm: Record<string, unknown>; body: str
     if (fm.aliases != null && !Array.isArray(fm.aliases)) {
       fm.aliases = [String(fm.aliases)]
     }
-    return { fm, body: parsed.content.replace(/^\n/, '') }
+    return { fm, body: body.replace(/^\r?\n/, '') }
   } catch {
-    // Fallback minimal parser if gray-matter fails
-    if (!raw.startsWith('---')) return { fm: {}, body: raw }
-    const end = raw.indexOf('\n---', 3)
-    if (end === -1) return { fm: {}, body: raw }
-    return { fm: {}, body: raw.slice(end + 4).replace(/^\n/, '') }
+    return { fm: {}, body: body.replace(/^\r?\n/, '') }
   }
 }
 

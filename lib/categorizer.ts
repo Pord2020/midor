@@ -4,6 +4,7 @@ import { getCliAvailability, claudePrompt, modelNameToCliAlias } from '@/lib/cla
 import { getCodexCliAvailability, codexPrompt } from '@/lib/codex-cli'
 import { getActiveModel, getProvider } from '@/lib/settings'
 import { AIClient, resolveAIClient } from '@/lib/ai-client'
+import { providerApiKeySetting } from '@/lib/provider-config'
 
 const BATCH_SIZE = 20
 
@@ -241,7 +242,7 @@ export async function categorizeBatch(
   const prompt = buildCategorizationPrompt(bookmarks, categoryDescriptions, allSlugs)
   const provider = await getProvider()
 
-  // Prefer CLI over SDK (avoids OAuth token extraction, uses CLI directly)
+  // Optional local CLI bridge (disabled unless explicitly enabled).
   if (provider === 'openai') {
     if (await getCodexCliAvailability()) {
       const result = await codexPrompt(prompt, { timeoutMs: 60_000 })
@@ -255,7 +256,7 @@ export async function categorizeBatch(
         console.warn('[categorize] Codex CLI failed, falling back to SDK:', result.error)
       }
     }
-  } else {
+  } else if (provider === 'anthropic') {
     if (await getCliAvailability()) {
       const model = await getActiveModel()
       const cliModel = modelNameToCliAlias(model)
@@ -275,7 +276,7 @@ export async function categorizeBatch(
 
   // Fallback to SDK (requires API key)
   if (!client) {
-    throw new Error('No CLI available and no API key configured.')
+    throw new Error('No API key configured for the active provider.')
   }
 
   const model = await getActiveModel()
@@ -403,12 +404,7 @@ export async function categorizeAll(
 
   // Resolve auth once — avoids re-resolving inside every batch call
   const provider = await getProvider()
-  const keyName =
-    provider === 'openai'
-      ? 'openaiApiKey'
-      : provider === 'xai'
-        ? 'xaiApiKey'
-        : 'anthropicApiKey'
+  const keyName = providerApiKeySetting(provider)
   const apiKeySetting = await prisma.setting.findUnique({ where: { key: keyName } })
   let client: AIClient | null = null
   try {

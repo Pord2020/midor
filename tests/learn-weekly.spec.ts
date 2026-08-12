@@ -12,8 +12,9 @@ test.describe('Learn + Weekly UI smoke', () => {
     })
     await expect(page.getByRole('heading', { name: /Para hoy/i })).toBeVisible()
     // Primary CTA
-    await page.getByRole('button', { name: /Nueva ruta/i }).focus()
-    await expect(page.getByRole('button', { name: /Nueva ruta/i })).toBeFocused()
+    const cta = page.getByRole('button', { name: /Nueva meta(?: y ruta)?/i }).first()
+    await cta.focus()
+    await expect(cta).toBeFocused()
   })
 
   test('/digest shows Semanario shell', async ({ page }) => {

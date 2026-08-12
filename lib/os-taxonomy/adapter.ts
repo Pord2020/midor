@@ -8,7 +8,6 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { fileURLToPath } from 'url'
 
 export type TaxonomyLayer =
   | 'official-curriculum'
@@ -57,14 +56,9 @@ export type TaxonomyThread = {
   canSeedPath: boolean
 }
 
-const FIXTURE_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../tests/fixtures/os-taxonomy',
-)
-
-const DEFAULT_ROOT =
-  process.env.MIDOR_OS_TAXONOMY_PATH ??
-  '/Users/witi/curriculo-chile'
+// Optional local dataset. Production must never depend on a developer-specific
+// absolute path or silently load the test fixture.
+const DEFAULT_ROOT = path.resolve(process.cwd(), 'data', 'os-taxonomy')
 
 /** Layers that may influence path order suggestions (never assessment). */
 const PATH_SAFE_LAYERS: TaxonomyLayer[] = [
@@ -72,6 +66,52 @@ const PATH_SAFE_LAYERS: TaxonomyLayer[] = [
   'derived-progression',
   'pedagogical-design',
 ]
+
+const NEVER_PREREQ_LAYERS: TaxonomyLayer[] = [
+  'official-assessment',
+  'derived-alignment',
+]
+
+/** Assessment / evaluation layers never become curriculum edges. */
+export function isAssessmentLayer(layer: string | undefined | null): boolean {
+  if (!layer) return false
+  return (
+    layer === 'official-assessment' ||
+    layer === 'derived-alignment' ||
+    layer.includes('assessment') ||
+    layer === 'SIMCE' ||
+    layer === 'PAES'
+  )
+}
+
+/** Whether a taxonomy layer may seed/order a learning path. */
+export function isPathSafeLayer(layer: string | undefined | null): boolean {
+  if (!layer) return false
+  return PATH_SAFE_LAYERS.includes(layer as TaxonomyLayer)
+}
+
+/**
+ * Filter dependency rows: drop assessment/alignment so they never become prereqs.
+ * Pure; mirrors loadTaxonomyLight structural filter.
+ */
+export function filterStructuralDepsForPath<T extends { layer?: string }>(deps: T[]): T[] {
+  return deps.filter(
+    (d) => !isAssessmentLayer(d.layer) && d.layer !== 'derived-alignment' && d.layer !== 'official-assessment',
+  )
+}
+
+export function assessmentNeverBecomesEdge(
+  edges: Array<{ layer?: string; source?: string }>,
+): boolean {
+  return edges.every(
+    (e) =>
+      !isAssessmentLayer(e.layer) &&
+      e.source !== 'assessment' &&
+      e.source !== 'assessment-mappings',
+  )
+}
+
+void NEVER_PREREQ_LAYERS
 
 let cached: {
   root: string
@@ -98,18 +138,9 @@ export function resolveTaxonomyRoot(override?: string): string {
   if (process.env.MIDOR_OS_TAXONOMY_PATH) {
     return path.resolve(process.env.MIDOR_OS_TAXONOMY_PATH)
   }
-  // Prefer real install; fall back to fixtures for reproducible tests
-  if (fs.existsSync(path.join(DEFAULT_ROOT, 'data', 'manifest.json'))) {
-    return path.resolve(DEFAULT_ROOT)
-  }
-  if (fs.existsSync(path.join(FIXTURE_ROOT, 'data', 'manifest.json'))) {
-    return FIXTURE_ROOT
-  }
+  // A regular install remains unavailable until the user configures or
+  // installs the optional dataset under data/os-taxonomy.
   return path.resolve(DEFAULT_ROOT)
-}
-
-export function getFixtureTaxonomyRoot(): string {
-  return FIXTURE_ROOT
 }
 
 export function loadManifest(root = resolveTaxonomyRoot()): TaxonomyManifest {
@@ -513,7 +544,6 @@ export function getTaxonomyStatus(root?: string) {
       hasDerivedLlmDeps: Boolean(depsLlmEntry),
       layers,
       policy: 'derived_not_official_assessment_never_prereq',
-      isFixture: r === FIXTURE_ROOT || r.includes('fixtures/os-taxonomy'),
     }
   } catch (e) {
     return {

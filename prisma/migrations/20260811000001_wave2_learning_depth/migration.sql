@@ -10,3 +10,4 @@ ALTER TABLE "LearningPath" ADD COLUMN "provenanceJson" TEXT;
 ALTER TABLE "LearningStepProgress" ADD COLUMN "reflectionText" TEXT;
 ALTER TABLE "LearningStepProgress" ADD COLUMN "lastDifficulty" TEXT;
 ALTER TABLE "LearningStepProgress" ADD COLUMN "errorStreak" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "LearningStepProgress" ADD COLUMN "hasApplication" BOOLEAN NOT NULL DEFAULT false;

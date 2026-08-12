@@ -5,6 +5,56 @@
 import prisma from '@/lib/db'
 import { expireStaleGeneratingPaths } from '@/lib/learning/path-builder'
 
+export const DEFAULT_CARD_MINUTES = 3
+
+/**
+ * Pure daily plan: never schedule more minutes than the budget.
+ * Mirrors getTodayQueue card-then-step greedy packing.
+ *
+ * Policy for oversized blocks: skip (do not include) without making remaining negative.
+ * Never `break` on a too-large step so later smaller steps can still fit.
+ */
+export function planDailyQueue(opts: {
+  minutesBudget: number
+  cardCount: number
+  cardMinutes?: number
+  stepCosts: number[]
+}): {
+  minutesBudget: number
+  plannedCards: number
+  plannedSteps: number
+  minutesPlanned: number
+  minutesRemaining: number
+} {
+  const minutesBudget = Math.max(5, Math.min(240, Math.floor(Number(opts.minutesBudget) || 25)))
+  const CARD_MIN = opts.cardMinutes ?? DEFAULT_CARD_MINUTES
+  let remaining = minutesBudget
+  let plannedCards = 0
+  for (let i = 0; i < opts.cardCount; i++) {
+    if (remaining < CARD_MIN) break
+    plannedCards++
+    remaining -= CARD_MIN
+  }
+  remaining = Math.max(0, remaining)
+  let plannedSteps = 0
+  for (const raw of opts.stepCosts) {
+    const cost = Math.max(0, raw)
+    if (cost <= 0) continue
+    // Full cost must fit; oversized blocks are skipped (not included), remaining stays ≥ 0.
+    if (cost > remaining) continue
+    plannedSteps++
+    remaining -= cost
+  }
+  remaining = Math.max(0, remaining)
+  return {
+    minutesBudget,
+    plannedCards,
+    plannedSteps,
+    minutesPlanned: minutesBudget - remaining,
+    minutesRemaining: remaining,
+  }
+}
+
 export async function getTodayQueue(opts?: { minutesBudget?: number }) {
   await expireStaleGeneratingPaths()
   const now = new Date()
@@ -63,10 +113,12 @@ export async function getTodayQueue(opts?: { minutesBudget?: number }) {
     enrollments[0]?.path.minutesBudget ??
     25
 
-  const minutesBudget = Math.max(5, Math.min(240, defaultBudget))
+  const minutesBudget = Math.max(5, Math.min(240, Math.floor(Number(defaultBudget) || 25)))
 
-  // Overdue cards first (estimate 3 min each), then path steps
-  const CARD_MIN = 3
+  // Overdue cards first (estimate 3 min each), then path steps.
+  // Policy: only include an item if its full cost fits in remaining.
+  // A single block larger than the budget is skipped — never drives remaining < 0.
+  const CARD_MIN = DEFAULT_CARD_MINUTES
   let remaining = minutesBudget
   const plannedCards: typeof dueCards = []
   const overdueCards = dueCards.filter((c) => c.dueAt.getTime() < now.getTime() - 86400000)
@@ -77,6 +129,7 @@ export async function getTodayQueue(opts?: { minutesBudget?: number }) {
     plannedCards.push(c)
     remaining -= CARD_MIN
   }
+  remaining = Math.max(0, remaining)
 
   const continuePaths = enrollments
     .filter((e) => e.path.status === 'ready')
@@ -98,20 +151,21 @@ export async function getTodayQueue(opts?: { minutesBudget?: number }) {
         stepsTotal: e.path.steps.length,
         lastUnitTab: e.lastUnitTab,
         stepStatus: step ? progressByStep.get(step.id)?.status ?? 'not_started' : null,
-        estimatedMin: step?.estimatedMin ?? 15,
+        estimatedMin: Math.max(0, step?.estimatedMin ?? 15),
         needsReinforcement,
       }
     })
 
   const plannedSteps: typeof continuePaths = []
   for (const p of continuePaths) {
-    const cost = p.estimatedMin
-    if (remaining < Math.min(10, cost)) break
+    const cost = Math.max(0, p.estimatedMin)
+    if (cost <= 0) continue
+    if (cost > remaining) continue
     plannedSteps.push(p)
     remaining -= cost
   }
-
-  const totalPlannedMin = minutesBudget - remaining
+  remaining = Math.max(0, Math.min(minutesBudget, remaining))
+  const totalPlannedMin = Math.max(0, minutesBudget - remaining)
 
   return {
     date: now.toISOString().slice(0, 10),

@@ -8,8 +8,14 @@ type Status = {
   status: string
   username: string | null
   lastSync: string | null
-  costEstimate7d?: { reads: number; usdEstimate: number; disclaimer: string; docsUrl: string }
-  costEstimate60d?: { reads: number; usdEstimate: number }
+  jobs?: Job[]
+  costEstimate7d?: {
+    estimatedRequests: number
+    ownedReadUsdPerResource: number
+    disclaimer: string
+    docsUrl: string
+  }
+  costEstimate60d?: { estimatedRequests: number }
 }
 
 type Job = {
@@ -32,14 +38,45 @@ export default function XImportPanel() {
   const [error, setError] = useState('')
   const [confirmDays, setConfirmDays] = useState<7 | 60 | null>(null)
 
+  async function pollJob(jobId: string) {
+    for (let attempt = 0; attempt < 400; attempt++) {
+      try {
+        const res = await fetch(`/api/import/x-oauth/sync?jobId=${encodeURIComponent(jobId)}`)
+        const data = (await res.json()) as { job?: Job; error?: string }
+        if (!res.ok) throw new Error(data.error || 'No se pudo consultar el job')
+        if (!data.job) throw new Error('Job no encontrado')
+        setJob(data.job)
+        if (['done', 'error', 'cancelled', 'paused'].includes(data.job.status)) {
+          await load()
+          return
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Error consultando el job')
+        return
+      }
+      await new Promise((resolve) => setTimeout(resolve, 750))
+    }
+    setError('El job sigue en curso; vuelve a abrir Capturar para consultar su estado.')
+  }
+
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/import/x-oauth/status')
       const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'No se pudo cargar el estado de X')
       setStatus(data)
+      const active = (data.jobs as Job[] | undefined)?.find((j) =>
+        ['pending', 'running', 'paused'].includes(j.status),
+      )
+      if (active) {
+        setJob(active)
+        if (active.status !== 'paused') void pollJob(active.id)
+      }
     } catch {
-      /* ignore */
+      setError('No se pudo cargar el estado de X')
     }
+    // pollJob is intentionally stable for the lifetime of this mounted panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
@@ -63,7 +100,7 @@ export default function XImportPanel() {
       if (!res.ok) throw new Error(data.error || 'Import falló')
       setJob(data.job)
       setConfirmDays(null)
-      await load()
+      void pollJob(data.job.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error')
     } finally {
@@ -73,11 +110,18 @@ export default function XImportPanel() {
 
   async function cancel() {
     if (!job?.id) return
-    await fetch('/api/import/x-oauth/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'cancel', jobId: job.id }),
-    })
+    try {
+      const res = await fetch('/api/import/x-oauth/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'cancel', jobId: job.id }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'No se pudo cancelar')
+      setJob(data.job)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo cancelar')
+    }
   }
 
   async function runManualFile(file: File) {
@@ -107,8 +151,8 @@ export default function XImportPanel() {
         Bookmarks de X (API oficial)
       </h2>
       <p className="text-xs text-[var(--apple-label-tertiary)]">
-        OAuth 2.0 PKCE. El sync por cookies está deprecado (HTTP 410).{' '}
-        <Link href="/settings" className="text-[var(--apple-blue)] hover:underline">
+        OAuth 2.0 PKCE. El sync por cookies fue retirado (HTTP 410).{' '}
+        <Link href="/settings" className="text-[var(--apple-blue)] underline underline-offset-2">
           Configurar / conectar
         </Link>
       </p>
@@ -127,14 +171,15 @@ export default function XImportPanel() {
 
       {status?.costEstimate7d && (
         <p className="text-xs text-[var(--apple-label-tertiary)] leading-relaxed">
-          Estimación 7d: ~{status.costEstimate7d.reads} lecturas / ~US$
-          {status.costEstimate7d.usdEstimate.toFixed(3)}. 60d: ~{status.costEstimate60d?.reads}{' '}
-          lecturas. {status.costEstimate7d.disclaimer}{' '}
+          Solicitudes orientativas: 7d ~{status.costEstimate7d.estimatedRequests}; 60d ~
+          {status.costEstimate60d?.estimatedRequests}. Precio de Owned Read: US$
+          {status.costEstimate7d.ownedReadUsdPerResource.toFixed(3)} por recurso devuelto.{' '}
+          {status.costEstimate7d.disclaimer}{' '}
           <a
             href={status.costEstimate7d.docsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[var(--apple-blue)] hover:underline"
+            className="text-[var(--apple-blue)] underline underline-offset-2"
           >
             Docs
           </a>
@@ -171,7 +216,7 @@ export default function XImportPanel() {
         <button
           type="button"
           className="apple-btn apple-btn-primary text-xs disabled:opacity-40"
-          disabled={busy || status?.status !== 'connected'}
+          disabled={busy || ['pending', 'running'].includes(job?.status ?? '') || status?.status !== 'connected'}
           onClick={() => void runImport(7, false)}
         >
           {busy ? <Loader2 size={12} className="animate-spin" /> : null}
@@ -180,12 +225,12 @@ export default function XImportPanel() {
         <button
           type="button"
           className="apple-btn apple-btn-secondary text-xs disabled:opacity-40"
-          disabled={busy || status?.status !== 'connected'}
+          disabled={busy || ['pending', 'running'].includes(job?.status ?? '') || status?.status !== 'connected'}
           onClick={() => void runImport(60, false)}
         >
           Importar últimos 60 días
         </button>
-        {job?.status === 'running' && (
+        {job && ['pending', 'running'].includes(job.status) && (
           <button type="button" className="apple-btn apple-btn-secondary text-xs" onClick={() => void cancel()}>
             <Unplug size={12} />
             Cancelar job

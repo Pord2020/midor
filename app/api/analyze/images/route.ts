@@ -3,6 +3,7 @@ import prisma from '@/lib/db'
 import { analyzeBatch } from '@/lib/vision-analyzer'
 import { AIClient, resolveAIClient } from '@/lib/ai-client'
 import { getProvider } from '@/lib/settings'
+import { providerApiKeySetting } from '@/lib/provider-config'
 
 // GET: returns progress stats
 export async function GET(): Promise<NextResponse> {
@@ -24,11 +25,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const provider = await getProvider()
-  const keyName = provider === 'openai'
-    ? 'openaiApiKey'
-    : provider === 'xai'
-      ? 'xaiApiKey'
-      : 'anthropicApiKey'
+  const keyName = providerApiKeySetting(provider)
   const setting = await prisma.setting.findUnique({ where: { key: keyName } })
   const dbKey = setting?.value?.trim()
 

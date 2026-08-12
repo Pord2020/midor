@@ -4,7 +4,7 @@
 
 Servidor MCP **midor** (stdio, solo lectura por defecto) para que Codex y Claude consulten el Second Brain: nodos, relaciones, rutas de aprendizaje, repaso y Semanario.
 
-El entrypoint legacy `mcp-server.ts` (marca Siftly) queda deprecado; no usar el nombre Siftly en producto.
+`mcp-server.ts` queda solo como alias de compatibilidad y arranca exactamente el servidor Midor actual. Los bundles legacy fueron eliminados.
 
 ## Variables
 
@@ -18,15 +18,16 @@ El entrypoint legacy `mcp-server.ts` (marca Siftly) queda deprecado; no usar el 
 
 ```bash
 cd /path/to/midor-studio
-MIDOR_DB_PATH="$(pwd)/prisma/dev.db" \
+MIDOR_DB_PATH="/ABS/PATH/midor.db" \
 MIDOR_VAULT_PATH="/path/to/Second Brain" \
 npx tsx scripts/mcp/midor-mcp.ts
 ```
 
-Self-test (sin cliente):
+Self-test de helpers/DB y smoke de protocolo stdio real con cliente MCP sintético:
 
 ```bash
 MIDOR_DB_PATH=… npm run mcp:self-test
+npm run mcp:smoke
 ```
 
 ## Herramientas (solo lectura)
@@ -53,11 +54,13 @@ Detectada con `codex mcp --help` (CLI Codex):
 # Listar servidores
 codex mcp list
 
-# Añadir servidor stdio (ajusta rutas)
-codex mcp add midor -- npx tsx /ABS/PATH/midor-studio/scripts/mcp/midor-mcp.ts
+# Añadir servidor stdio con rutas explícitas
+codex mcp add midor \
+  --env "MIDOR_DB_PATH=/ABS/PATH/midor.db" \
+  --env "MIDOR_VAULT_PATH=/ABS/PATH/Second Brain" \
+  -- npx tsx /ABS/PATH/midor-studio/scripts/mcp/midor-mcp.ts
 
-# Con env (si la CLI lo soporta vía wrapper):
-# crear un script shell reversible:
+# También se puede usar el wrapper reversible:
 ```
 
 Script reversible recomendado `scripts/mcp/run-midor.sh`:
@@ -79,9 +82,9 @@ codex mcp remove midor
 
 Si tu versión de Codex usa otro subcomando, confía en `codex mcp --help` local.
 
-## Instalación Claude Code (sintaxis real)
+## Instalación Claude Code
 
-Detectada con `claude mcp --help`:
+La CLI puede requerir sesión vigente incluso para mostrar ayuda. Verifica primero `claude mcp --help` en tu instalación; no se declara conexión hasta que `claude mcp list` muestre `midor` conectado.
 
 ```bash
 claude mcp list
@@ -96,11 +99,10 @@ claude mcp remove midor
 - Solo lectura; no hay tools de escritura en v1.
 - SQL parametrizado (sin concatenar input en la estructura SQL).
 - Path traversal bloqueado hacia fuera del vault.
-- Errores sin volcar secretos.
-- Límites de filas y tamaño de cuerpo.
+- Paths absolutos de la DB se omiten de las respuestas; errores no incluyen el path de DB/taxonomía.
+- Errores sin volcar secretos y respuestas limitadas a 24.000 caracteres.
 
 ## Migración desde `siftly`
 
 1. Añadir servidor `midor` como arriba.
-2. Quitar config `siftly` apuntando a `mcp-server.ts`.
-3. El archivo legacy puede permanecer en el repo con warning de deprecación.
+2. Quitar la config `siftly`; `mcp-server.ts` existe únicamente como transición y ya no expone herramientas antiguas.

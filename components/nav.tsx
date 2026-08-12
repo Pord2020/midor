@@ -24,6 +24,7 @@ import {
   Menu,
   X,
   GraduationCap,
+  Gift,
 } from 'lucide-react'
 
 interface NavItem {
@@ -134,6 +135,7 @@ function SidebarBody({
   setMoreOpen,
   nodeCount,
   onNavigate,
+  displayName,
 }: {
   pathname: string
   domains: DomainItem[]
@@ -143,6 +145,7 @@ function SidebarBody({
   setMoreOpen: (v: boolean | ((p: boolean) => boolean)) => void
   nodeCount: number | null
   onNavigate?: () => void
+  displayName?: string | null
 }) {
   const primaryActive = activePrimaryHref(pathname)
   const secondaryActive = activeSecondaryHref(pathname)
@@ -165,7 +168,7 @@ function SidebarBody({
               Midor
             </div>
             <div className="text-[11px] text-[var(--apple-label-tertiary)] tracking-[-0.01em] truncate">
-              Second Brain
+              {displayName ? `Hola, ${displayName}` : 'Second Brain'}
             </div>
           </div>
         </Link>
@@ -294,8 +297,14 @@ function SidebarBody({
       </div>
 
       <div className="mx-3 mb-3 pt-2 border-t border-[var(--apple-separator)] shrink-0">
+        <NavLink
+          item={{ href: '/novedades', label: 'Novedades', icon: Gift }}
+          active={isActive(pathname, '/novedades')}
+          layoutId="sidebar-whats-new-pill"
+          onNavigate={onNavigate}
+        />
         <p className="px-2 text-[10px] text-[var(--apple-label-tertiary)] tracking-[-0.01em]">
-          Midor Studio · vault SSOT
+          Midor Studio · v0.1.8
         </p>
       </div>
     </>
@@ -309,8 +318,13 @@ export default function Nav() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [nodeCount, setNodeCount] = useState<number | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [displayName, setDisplayName] = useState<string | null>(null)
 
   useEffect(() => {
+    fetch('/api/onboarding/status', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d: { name?: string | null }) => setDisplayName(d.name ?? null))
+      .catch(() => {})
     fetch('/api/stats')
       .then((r) => r.json())
       .then((d: { totalBookmarks?: number }) => {
@@ -326,6 +340,8 @@ export default function Nav() {
 
   const secondaryRouteActive = SECONDARY.some((i) => isActive(pathname, i.href))
 
+  if (pathname === '/onboarding') return null
+
   const bodyProps = {
     pathname,
     domains,
@@ -334,6 +350,7 @@ export default function Nav() {
     moreOpen: moreOpen || secondaryRouteActive,
     setMoreOpen,
     nodeCount,
+    displayName,
   }
 
   return (
@@ -348,7 +365,7 @@ export default function Nav() {
           <Menu size={18} strokeWidth={1.75} />
         </button>
         <Link href="/" className="font-semibold text-[var(--apple-label)] text-sm tracking-[-0.02em]">
-          Midor
+          {displayName ? `Hola, ${displayName}` : 'Midor'}
         </Link>
         <span className="text-[10px] text-[var(--apple-label-tertiary)] ml-auto tabular-nums">
           {nodeCount != null ? `${nodeCount} nodos` : ''}

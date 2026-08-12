@@ -8,7 +8,6 @@ import prisma from '@/lib/db'
 import { resolveAIClient } from '@/lib/ai-client'
 import { getActiveModel } from '@/lib/settings'
 import { DEFAULT_VAULT_PATH, resolveAllowedVaultPath } from '@/lib/vault-paths'
-import { parseEntities } from '@/lib/resource'
 
 export type WeeklySection =
   | 'portada'
@@ -23,29 +22,20 @@ export type WeeklySection =
   | 'herramientas'
   | 'aprender'
 
-export function isoWeekKeyFromDate(d = new Date()): { weekKey: string; periodStart: Date; periodEnd: Date } {
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()))
-  const dayNum = date.getUTCDay() || 7
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum)
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1))
-  const weekNo = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7)
-  const weekKey = `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`
-
-  // Monday start
-  const periodEnd = new Date(d)
-  periodEnd.setHours(23, 59, 59, 999)
-  const periodStart = new Date(periodEnd)
-  periodStart.setDate(periodStart.getDate() - 6)
-  periodStart.setHours(0, 0, 0, 0)
-  return { weekKey, periodStart, periodEnd }
-}
+export {
+  isoWeekKeyFromDate,
+  isIsoWeekPeriodValid,
+  atMostOneReadyPerWeek,
+} from './week-key'
+import { isoWeekKeyFromDate } from './week-key'
 
 /** @deprecated use isoWeekKeyFromDate */
 function isoWeekKey(d = new Date()) {
   return isoWeekKeyFromDate(d)
 }
 
-function scoreNode(n: {
+/** Stable editorial ranking policy shared by generation and validation. */
+export function scoreNode(n: {
   updatedAt: Date
   importedAt: Date
   area: string | null
@@ -93,7 +83,7 @@ const EDITORIAL_SECTIONS: WeeklySection[] = [
 ]
 
 /** Deterministic newspaper when no LLM — useful and declared degraded. */
-function fallbackArticles(
+export function fallbackArticles(
   picked: Array<{
     id: string
     title: string | null
@@ -347,6 +337,103 @@ function fallbackArticles(
   return { headline, lede, articles, degraded: true, mode: 'deterministic' }
 }
 
+/**
+ * Pure parse of AI weekly JSON with the same validation policy used by generation.
+ * Invalid JSON / empty articles → null (caller falls back to deterministic).
+ */
+export function parseAiWeeklyArticles(
+  rawText: string,
+  catalog: Array<{ id: string }>,
+): {
+  headline: string
+  lede: string
+  articles: ArticleDraft[]
+  degraded: false
+  mode: 'ai'
+} | null {
+  try {
+    const text = rawText.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
+    const parsed = JSON.parse(text) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const root = parsed as Record<string, unknown>
+    if (
+      typeof root.headline !== 'string' || !root.headline.trim() ||
+      typeof root.lede !== 'string' || !root.lede.trim() ||
+      !Array.isArray(root.articles)
+    ) return null
+
+    const validIds = new Set(catalog.map((c) => c.id))
+    const validSections = new Set<WeeklySection>(EDITORIAL_SECTIONS)
+    const validClaimKinds = new Set(['source', 'synthesis', 'recommendation', 'interpretation'])
+    const articles: ArticleDraft[] = root.articles
+      .map((raw) => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+        const a = raw as Record<string, unknown>
+        if (
+          typeof a.title !== 'string' || !a.title.trim() ||
+          typeof a.bodyMd !== 'string' || !a.bodyMd.trim()
+        ) return null
+        const sourceIds = Array.isArray(a.sourceIds)
+          ? a.sourceIds.filter((id): id is string => typeof id === 'string' && validIds.has(id))
+          : []
+        const claims = Array.isArray(a.claims)
+          ? a.claims.flatMap((rawClaim) => {
+              if (!rawClaim || typeof rawClaim !== 'object' || Array.isArray(rawClaim)) return []
+              const claim = rawClaim as Record<string, unknown>
+              if (
+                typeof claim.text !== 'string' || !claim.text.trim() ||
+                typeof claim.bookmarkId !== 'string' || !validIds.has(claim.bookmarkId) ||
+                typeof claim.kind !== 'string' || !validClaimKinds.has(claim.kind)
+              ) return []
+              return [{
+                text: claim.text,
+                bookmarkId: claim.bookmarkId,
+                kind: claim.kind as 'source' | 'synthesis' | 'recommendation' | 'interpretation',
+              }]
+            })
+          : []
+        if (!sourceIds.length) return null
+        const section = typeof a.section === 'string' && validSections.has(a.section as WeeklySection)
+          ? a.section as WeeklySection
+          : 'panorama'
+        const questions = Array.isArray(a.questions)
+          ? a.questions.filter((q): q is string => typeof q === 'string' && Boolean(q.trim()))
+          : []
+        return {
+          section,
+          title: a.title,
+          dek: typeof a.dek === 'string' ? a.dek : undefined,
+          bodyMd: a.bodyMd,
+          whyItMatters: typeof a.whyItMatters === 'string' ? a.whyItMatters : undefined,
+          questions,
+          sourceIds,
+          estimatedMin: Math.max(2, Math.ceil(a.bodyMd.length / 900)),
+          provenance: {
+            claims: claims.length
+              ? claims
+              : sourceIds.map((id) => ({
+                  text: typeof a.dek === 'string' && a.dek.trim() ? a.dek : a.title,
+                  bookmarkId: id,
+                  kind: 'source' as const,
+                })),
+          },
+        }
+      })
+      .filter(Boolean) as ArticleDraft[]
+
+    if (!articles.length) return null
+    return {
+      headline: root.headline,
+      lede: root.lede,
+      articles,
+      degraded: false as const,
+      mode: 'ai' as const,
+    }
+  } catch {
+    return null
+  }
+}
+
 async function tryAiArticles(
   catalog: Array<{ id: string; title: string | null; area: string | null; type: string; summary: string }>,
   weekKey: string,
@@ -395,89 +482,53 @@ CATÁLOGO:
 ${JSON.stringify(catalog.slice(0, 16), null, 0)}`,
       }],
     })
-    const text = res.text.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
-    const parsed = JSON.parse(text) as {
-      headline: string
-      lede: string
-      articles: Array<{
-        section: WeeklySection
-        title: string
-        dek?: string
-        bodyMd: string
-        whyItMatters?: string
-        questions?: string[]
-        sourceIds?: string[]
-        claims?: Array<{
-          text: string
-          bookmarkId: string
-          kind: 'source' | 'synthesis' | 'recommendation' | 'interpretation'
-        }>
-      }>
-    }
-    const validIds = new Set(catalog.map((c) => c.id))
-    const articles: ArticleDraft[] = (parsed.articles ?? [])
-      .map((a) => {
-        const sourceIds = (a.sourceIds ?? []).filter((id) => validIds.has(id))
-        const claims = (a.claims ?? []).filter((c) => validIds.has(c.bookmarkId))
-        if (!sourceIds.length) return null
-        return {
-          section: a.section || 'panorama',
-          title: a.title,
-          dek: a.dek,
-          bodyMd: a.bodyMd,
-          whyItMatters: a.whyItMatters,
-          questions: a.questions ?? [],
-          sourceIds,
-          estimatedMin: Math.max(2, Math.ceil((a.bodyMd?.length ?? 400) / 900)),
-          provenance: {
-            claims: claims.length
-              ? claims
-              : sourceIds.map((id) => ({
-                  text: a.dek || a.title,
-                  bookmarkId: id,
-                  kind: 'source' as const,
-                })),
-          },
-        }
-      })
-      .filter(Boolean) as ArticleDraft[]
-
-    if (!articles.length) return null
-    return {
-      headline: parsed.headline,
-      lede: parsed.lede,
-      articles,
-      degraded: false as const,
-      mode: 'ai' as const,
-    }
+    return parseAiWeeklyArticles(res.text, catalog)
   } catch {
     return null
   }
 }
 
+const WEEKLY_GENERATION_LEASE_MS = 5 * 60_000
+
 /** In-process lock to avoid duplicate concurrent generation for same weekKey. */
 const generatingLocks = new Set<string>()
+
+async function waitForReadyEdition(weekKey: string, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const ready = await prisma.weeklyEdition.findFirst({
+      where: { weekKey, status: 'ready' },
+      orderBy: { version: 'desc' },
+    })
+    if (ready) return getEdition(ready.id)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error('La edición de esta semana sigue generándose. Reintenta en unos minutos.')
+}
 
 export async function generateWeeklyEdition(opts: {
   days?: number
   forceNewVersion?: boolean
   weekKey?: string
-  /** Override period for synthetic multi-week tests */
+  /** Fecha editorial de referencia; permite regenerar una semana histórica. */
   asOf?: Date
-  /** Skip AI even if available */
-  forceDeterministic?: boolean
 } = {}) {
-  const days = opts.days ?? 7
+  const days = Math.max(1, Math.min(365, Math.floor(opts.days ?? 7)))
   const { weekKey: autoKey, periodStart, periodEnd } = isoWeekKey(opts.asOf)
   const weekKey = opts.weekKey ?? autoKey
-
-  if (generatingLocks.has(weekKey) && !opts.forceNewVersion) {
-    const existingBusy = await prisma.weeklyEdition.findFirst({
-      where: { weekKey, status: 'ready' },
-      orderBy: { version: 'desc' },
-    })
-    if (existingBusy) return getEdition(existingBusy.id)
+  if (!/^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(weekKey)) {
+    throw new Error('weekKey inválido: usa formato ISO YYYY-W01..W53')
   }
+  if (opts.weekKey && opts.asOf && opts.weekKey !== autoKey) {
+    throw new Error(`weekKey ${opts.weekKey} no coincide con la fecha ${autoKey}`)
+  }
+
+  if (generatingLocks.has(weekKey)) {
+    return waitForReadyEdition(weekKey)
+  }
+
+  generatingLocks.add(weekKey)
+  try {
 
   const existing = await prisma.weeklyEdition.findFirst({
     where: { weekKey, status: 'ready' },
@@ -487,15 +538,30 @@ export async function generateWeeklyEdition(opts: {
     return getEdition(existing.id)
   }
 
-  generatingLocks.add(weekKey)
-  try {
-  const version = (existing?.version ?? 0) + 1
-  if (existing && opts.forceNewVersion) {
+  // Only an expired lease is an orphan. Fresh rows may belong to another process.
+  const leaseCutoff = new Date(Date.now() - WEEKLY_GENERATION_LEASE_MS)
+  const orphans = await prisma.weeklyEdition.findMany({
+    where: { weekKey, status: 'generating', generatedAt: { lt: leaseCutoff } },
+  })
+  for (const o of orphans) {
     await prisma.weeklyEdition.update({
-      where: { id: existing.id },
-      data: { status: 'superseded' },
+      where: { id: o.id },
+      data: { status: 'error' },
     })
   }
+
+  const activeGeneration = await prisma.weeklyEdition.findFirst({
+    where: { weekKey, status: 'generating' },
+    orderBy: { version: 'desc' },
+  })
+  if (activeGeneration) return waitForReadyEdition(weekKey)
+
+  const maxVersionRow = await prisma.weeklyEdition.findFirst({
+    where: { weekKey },
+    orderBy: { version: 'desc' },
+    select: { version: true },
+  })
+  const version = (maxVersionRow?.version ?? existing?.version ?? 0) + 1
 
   // Avoid repeating recent article titles from last 2 weeks
   const recentArticles = await prisma.weeklyArticle.findMany({
@@ -510,10 +576,14 @@ export async function generateWeeklyEdition(opts: {
   })
   const recentTitles = new Set(recentArticles.map((a) => a.title.toLowerCase()))
 
-  const since = new Date(Date.now() - days * 86400000)
+  const referenceTime = opts.asOf?.getTime() ?? Date.now()
+  const since = new Date(referenceTime - days * 86400000)
   const nodes = await prisma.bookmark.findMany({
     where: {
-      OR: [{ importedAt: { gte: since } }, { updatedAt: { gte: since } }],
+      OR: [
+        { importedAt: { gte: since, lte: periodEnd } },
+        { updatedAt: { gte: since, lte: periodEnd } },
+      ],
     },
     select: {
       id: true,
@@ -560,7 +630,7 @@ export async function generateWeeklyEdition(opts: {
     )
   }
 
-  const aiDraft = opts.forceDeterministic ? null : await tryAiArticles(catalog, weekKey)
+  const aiDraft = await tryAiArticles(catalog, weekKey)
   const draft = aiDraft ?? fallbackArticles(picked, weekKey)
   const estimatedMin = draft.articles.reduce((s, a) => s + (a.estimatedMin ?? 4), 0)
 
@@ -586,6 +656,7 @@ export async function generateWeeklyEdition(opts: {
   }
 
   const editionCount = await prisma.weeklyEdition.count()
+  // Intermediate status: never expose `ready` until articles, sources, checksum and vault are coherent
   const edition = await prisma.weeklyEdition.create({
     data: {
       weekKey,
@@ -594,7 +665,7 @@ export async function generateWeeklyEdition(opts: {
       title: `Semanario ${weekKey}`,
       headline: draft.headline,
       lede: draft.lede,
-      status: 'ready',
+      status: 'generating',
       periodStart,
       periodEnd,
       checksum,
@@ -602,42 +673,67 @@ export async function generateWeeklyEdition(opts: {
     },
   })
 
-  for (let i = 0; i < draft.articles.length; i++) {
-    const a = draft.articles[i]!
-    const article = await prisma.weeklyArticle.create({
-      data: {
-        editionId: edition.id,
-        order: i + 1,
-        section: a.section,
-        title: a.title,
-        dek: a.dek ?? null,
-        bodyMd: a.bodyMd,
-        whyItMatters: a.whyItMatters ?? null,
-        questionsJson: JSON.stringify(a.questions),
-        provenanceJson: JSON.stringify({ ...a.provenance, checksum }),
-      },
+  try {
+    await prisma.$transaction(async (tx) => {
+      for (let i = 0; i < draft.articles.length; i++) {
+        const a = draft.articles[i]!
+        if (a.estimatedMin != null && a.estimatedMin <= 0) {
+          throw new Error('estimatedMin debe ser positivo')
+        }
+        const article = await tx.weeklyArticle.create({
+          data: {
+            editionId: edition.id,
+            order: i + 1,
+            section: a.section,
+            title: a.title,
+            dek: a.dek ?? null,
+            bodyMd: a.bodyMd,
+            whyItMatters: a.whyItMatters ?? null,
+            questionsJson: JSON.stringify(a.questions),
+            provenanceJson: JSON.stringify({ ...a.provenance, checksum }),
+          },
+        })
+        const sourceIds = [...new Set(a.sourceIds)]
+        if (sourceIds.length) {
+          await tx.weeklyArticleSource.createMany({
+            data: sourceIds.map((bookmarkId) => ({
+              articleId: article.id,
+              bookmarkId,
+              role: 'source',
+            })),
+          })
+        }
+      }
     })
-    const sourceIds = [...new Set(a.sourceIds)]
-    if (sourceIds.length) {
-      await prisma.weeklyArticleSource.createMany({
-        data: sourceIds.map((bookmarkId) => ({
-          articleId: article.id,
-          bookmarkId,
-          role: 'source',
-        })),
-      })
-    }
-  }
 
-  const vaultPath = await writeEditionToVault(edition.id)
-  if (vaultPath) {
+    const vaultPath = await writeEditionToVault(edition.id)
+    await prisma.$transaction(async (tx) => {
+      await tx.weeklyEdition.updateMany({
+        where: {
+          weekKey,
+          id: { not: edition.id },
+          status: 'ready',
+        },
+        data: { status: 'superseded' },
+      })
+      await tx.weeklyEdition.update({
+        where: { id: edition.id },
+        data: {
+          status: 'ready',
+          vaultPath: vaultPath ?? undefined,
+        },
+      })
+    })
+
+    return getEdition(edition.id)
+  } catch (err) {
+    // Leave resumable non-ready state; do not publish partial edition as ready
     await prisma.weeklyEdition.update({
       where: { id: edition.id },
-      data: { vaultPath },
-    })
+      data: { status: 'error' },
+    }).catch(() => {})
+    throw err
   }
-
-  return getEdition(edition.id)
   } finally {
     generatingLocks.delete(weekKey)
   }
@@ -659,7 +755,9 @@ export async function writeEditionToVault(editionId: string): Promise<string | n
 
   // Never overwrite a different prior edition file without version suffix
   if (fs.existsSync(abs) && ed.version === 1) {
-    // keep as-is if checksum matches; else write -vN
+    const existing = fs.readFileSync(abs, 'utf8')
+    if (existing.includes(`checksum: ${ed.checksum ?? ''}`)) return rel
+    throw new Error(`Ya existe una edición distinta para ${ed.weekKey}; genera una nueva versión.`)
   }
 
   const lines: string[] = [
@@ -774,21 +872,21 @@ export async function setReadingState(
   editionId: string,
   patch: { read?: boolean; savedForLater?: boolean; scrollPct?: number },
 ) {
+  const scrollPct = patch.scrollPct == null
+    ? undefined
+    : Math.max(0, Math.min(100, Number.isFinite(patch.scrollPct) ? patch.scrollPct : 0))
   return prisma.weeklyReadingState.upsert({
     where: { editionId },
     create: {
       editionId,
       read: patch.read ?? false,
       savedForLater: patch.savedForLater ?? false,
-      scrollPct: patch.scrollPct ?? 0,
+      scrollPct: scrollPct ?? 0,
     },
     update: {
       ...(patch.read !== undefined ? { read: patch.read } : {}),
       ...(patch.savedForLater !== undefined ? { savedForLater: patch.savedForLater } : {}),
-      ...(patch.scrollPct !== undefined ? { scrollPct: patch.scrollPct } : {}),
+      ...(scrollPct !== undefined ? { scrollPct } : {}),
     },
   })
 }
-
-// silence unused import warning if parseEntities unused
-void parseEntities

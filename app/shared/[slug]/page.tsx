@@ -46,8 +46,8 @@ export default function SharedPage({ params }: { params: Promise<{ slug: string 
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 text-center px-4">
         <span className="text-5xl">🔒</span>
-        <h1 className="text-xl font-semibold text-zinc-300">Collection not found or no longer shared</h1>
-        <p className="text-zinc-500 text-sm">This collection may have been made private or removed.</p>
+        <h1 className="text-xl font-semibold text-zinc-300">Colección no encontrada o ya no compartida</h1>
+        <p className="text-zinc-500 text-sm">Puede que la colección se haya vuelto privada o haya sido eliminada.</p>
       </div>
     )
   }

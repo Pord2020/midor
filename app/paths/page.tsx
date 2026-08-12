@@ -143,7 +143,8 @@ function PathsPageInner() {
           <h1 className="midor-title">Rutas de aprendizaje</h1>
           <p className="midor-subtitle">
             Elige un concepto meta y verás, en orden, qué debes dominar antes. Las dependencias se
-            arman con wikilinks del vault + Grok (y puedes declararlas en el frontmatter).
+            arman con wikilinks del vault y el proveedor de IA activo (también puedes declararlas
+            en el frontmatter).
           </p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
@@ -238,7 +239,7 @@ function PathsPageInner() {
                 onClick={() => setTab(id)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-300 ${
                   tab === id
-                    ? 'bg-[var(--apple-purple)] text-white shadow-sm'
+                    ? 'bg-indigo-700 text-white shadow-sm'
                     : 'text-[var(--apple-label-secondary)] hover:text-[var(--apple-label)]'
                 }`}
               >
@@ -356,7 +357,7 @@ function PathsPageInner() {
                           >
                             {step.title}
                             {step.isTarget && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--apple-purple)] text-white">
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-700 text-white">
                                 meta
                               </span>
                             )}

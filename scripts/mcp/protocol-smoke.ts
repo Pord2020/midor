@@ -1,55 +1,64 @@
 #!/usr/bin/env npx tsx
-/**
- * Smoke: open temp DB, exercise MCP tool handlers via createMidorServer internals
- * by reusing the same SQL paths as midor_search_nodes / midor_read_node.
- */
+/** Real stdio MCP contract smoke against a disposable SQLite database. */
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import Database from 'better-sqlite3'
-import { safeVaultRead } from '../../lib/mcp/server'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'midor-mcp-proto-'))
-const dbPath = path.join(tmp, 't.db')
-const vault = path.join(tmp, 'vault')
-fs.mkdirSync(path.join(vault, 'wiki'), { recursive: true })
-fs.writeFileSync(path.join(vault, 'wiki', 'rag.md'), '# RAG\ncontenido vault\n')
+async function main() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'midor-mcp-protocol-'))
+  const dbPath = path.join(tmp, 'test.db')
+  let client: Client | null = null
+  try {
+  const db = new Database(dbPath)
+  db.exec(fs.readFileSync(path.resolve('prisma/schema.full.sql'), 'utf8'))
+  db.prepare(
+    `INSERT INTO Bookmark (id, sourceId, sourceType, title, text, content, updatedAt, importedAt, source, vaultPath)
+     VALUES ('b1', 'wiki/rag.md', 'concepto', 'Hello RAG', 'texto RAG vector', 'body', datetime('now'), datetime('now'), 'vault', 'wiki/rag.md')`,
+  ).run()
+  db.close()
 
-const schema = fs.readFileSync(path.resolve('prisma/schema.full.sql'), 'utf8')
-const db = new Database(dbPath)
-db.exec(schema)
-db.prepare(
-  `INSERT INTO Bookmark (id, sourceId, sourceType, title, text, content, updatedAt, importedAt, source, vaultPath)
-   VALUES ('b1', 'wiki/rag.md', 'concepto', 'Hello RAG', 'texto RAG vector', 'body', datetime('now'), datetime('now'), 'vault', 'wiki/rag.md')`,
-).run()
-
-const rows = db
-  .prepare(
-    `SELECT id, title, text FROM Bookmark WHERE text LIKE ? OR title LIKE ? LIMIT 10`,
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
   )
-  .all('%RAG%', '%RAG%') as Array<{ id: string; title: string; text: string }>
+  env.MIDOR_DB_PATH = dbPath
+  delete env.MIDOR_VAULT_PATH
 
-if (!rows.length) {
-  console.error('search failed')
-  process.exit(1)
+  const transport = new StdioClientTransport({
+    command: path.resolve('node_modules/.bin/tsx'),
+    args: [path.resolve('scripts/mcp/midor-mcp.ts')],
+    env,
+  })
+  client = new Client({ name: 'midor-protocol-smoke', version: '1.0.0' })
+  await client.connect(transport)
+
+  const tools = await client.listTools()
+  const health = await client.callTool({ name: 'midor_health', arguments: { verbose: false } })
+  const names = tools.tools.map((tool) => tool.name)
+  if (!names.includes('midor_health') || !names.includes('midor_search_nodes')) {
+    throw new Error(`tools/list incompleto: ${names.join(', ')}`)
+  }
+  const healthContent = Array.isArray((health as { content?: unknown }).content)
+    ? ((health as { content: Array<{ type?: string; text?: string }> }).content)
+    : []
+  const healthText = healthContent
+    .filter((item) => item.type === 'text')
+    .map((item) => item.text ?? '')
+    .join('\n')
+  if (!healthText.includes('"ok": true') || !healthText.includes('"writeTools": false')) {
+    throw new Error(`midor_health inválido: ${healthText}`)
+  }
+
+  console.log(JSON.stringify({ ok: true, protocol: 'stdio', toolCount: names.length }))
+  } finally {
+    if (client) await client.close().catch(() => {})
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 }
 
-const read = db
-  .prepare(`SELECT id, title, vaultPath, text FROM Bookmark WHERE id = ?`)
-  .get(rows[0]!.id) as { id: string; title: string; vaultPath: string; text: string }
-
-const vaultRead = safeVaultRead(vault, read.vaultPath)
-if (!vaultRead.ok) {
-  console.error('vault read failed', vaultRead)
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error)
   process.exit(1)
-}
-
-db.close()
-console.log(
-  JSON.stringify({
-    ok: true,
-    searchHits: rows.length,
-    readId: read.id,
-    vaultSnippet: vaultRead.content.slice(0, 40),
-  }),
-)
+})

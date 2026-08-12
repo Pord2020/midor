@@ -45,6 +45,8 @@ export type FetchBookmarksOptions = {
   fetchImpl?: typeof fetch
   /** Injected base URL for mock server */
   baseUrl?: string
+  /** Cancels an in-flight request. */
+  signal?: AbortSignal
 }
 
 export class XRateLimitError extends Error {
@@ -63,6 +65,25 @@ export class XAuthError extends Error {
   }
 }
 
+/** Parse Retry-After (seconds or HTTP-date); invalid → fallback; always bounded. */
+export function parseRetryAfterMs(
+  header: string | null,
+  fallbackMs = 60_000,
+  maxMs = 300_000,
+): number {
+  if (!header) return Math.min(fallbackMs, maxMs)
+  const asNum = Number(header)
+  if (Number.isFinite(asNum) && asNum >= 0) {
+    return Math.min(Math.max(0, asNum * 1000), maxMs)
+  }
+  const asDate = Date.parse(header)
+  if (Number.isFinite(asDate)) {
+    const delta = asDate - Date.now()
+    if (delta > 0) return Math.min(delta, maxMs)
+  }
+  return Math.min(fallbackMs, maxMs)
+}
+
 export async function fetchBookmarksPage(opts: FetchBookmarksOptions): Promise<BookmarksPage> {
   const base = opts.baseUrl ?? 'https://api.x.com'
   const fetchFn = opts.fetchImpl ?? fetch
@@ -79,14 +100,14 @@ export async function fetchBookmarksPage(opts: FetchBookmarksOptions): Promise<B
   const res = await fetchFn(url, {
     headers: {
       Authorization: `Bearer ${opts.accessToken}`,
-      'User-Agent': 'MidorStudio/0.1.7',
+      'User-Agent': 'MidorStudio/0.1.8',
     },
+    signal: opts.signal,
   })
 
   if (res.status === 429) {
     const ra = res.headers.get('retry-after')
-    const ms = ra ? Number(ra) * 1000 : 60_000
-    throw new XRateLimitError(Number.isFinite(ms) ? ms : 60_000)
+    throw new XRateLimitError(parseRetryAfterMs(ra))
   }
   if (res.status === 401 || res.status === 403) {
     throw new XAuthError(`X API auth error ${res.status}`)
@@ -176,17 +197,50 @@ export function normalizeTweet(
  * Paginate bookmarks until cutoff date or cancel.
  * Does NOT assume first page covers the full window.
  */
+/** Max 429/5xx retries per page; total wall-clock budget for retries. */
+export const X_IMPORT_MAX_RETRIES = 5
+export const X_IMPORT_MAX_RETRY_BUDGET_MS = 120_000
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  )
+}
+
+async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  if (!signal) {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    return
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export async function iterateBookmarks(opts: {
   accessToken: string
   userId: string
   cutoffAt: Date
   startCursor?: string | null
   maxPages?: number
+  maxRetries?: number
+  maxRetryBudgetMs?: number
   onPage?: (page: BookmarksPage, normalized: NormalizedBookmark[]) => Promise<void> | void
   shouldCancel?: () => boolean | Promise<boolean>
   fetchImpl?: typeof fetch
   baseUrl?: string
   sleep?: (ms: number) => Promise<void>
+  signal?: AbortSignal
 }): Promise<{ counters: ImportCounters; lastCursor: string | null; stoppedReason: string }> {
   const counters: ImportCounters = {
     found: 0,
@@ -199,9 +253,16 @@ export async function iterateBookmarks(opts: {
   let cursor: string | undefined = opts.startCursor ?? undefined
   let lastCursor: string | null = cursor ?? null
   const maxPages = opts.maxPages ?? 50
-  const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
+  const maxRetries = opts.maxRetries ?? X_IMPORT_MAX_RETRIES
+  const maxRetryBudgetMs = opts.maxRetryBudgetMs ?? X_IMPORT_MAX_RETRY_BUDGET_MS
+  const sleep = opts.sleep ?? ((ms: number) => abortableSleep(ms, opts.signal))
+  let retryBudgetUsed = 0
+  let retries = 0
 
   for (let page = 0; page < maxPages; page++) {
+    if (opts.signal?.aborted) {
+      return { counters, lastCursor, stoppedReason: 'cancelled' }
+    }
     if (opts.shouldCancel && (await opts.shouldCancel())) {
       return { counters, lastCursor, stoppedReason: 'cancelled' }
     }
@@ -214,11 +275,49 @@ export async function iterateBookmarks(opts: {
         paginationToken: cursor,
         fetchImpl: opts.fetchImpl,
         baseUrl: opts.baseUrl,
+        signal: opts.signal,
       })
+      retries = 0
     } catch (e) {
+      if (opts.signal?.aborted || isAbortError(e)) {
+        return { counters, lastCursor, stoppedReason: 'cancelled' }
+      }
       if (e instanceof XRateLimitError) {
-        await sleep(e.retryAfterMs)
+        retries++
+        if (retries > maxRetries || retryBudgetUsed + e.retryAfterMs > maxRetryBudgetMs) {
+          counters.errors++
+          return { counters, lastCursor, stoppedReason: 'rate_limit_exhausted' }
+        }
+        retryBudgetUsed += e.retryAfterMs
+        try {
+          await sleep(e.retryAfterMs)
+        } catch (sleepError) {
+          if (opts.signal?.aborted || isAbortError(sleepError)) {
+            return { counters, lastCursor, stoppedReason: 'cancelled' }
+          }
+          throw sleepError
+        }
         page-- // retry same page
+        continue
+      }
+      const msg = e instanceof Error ? e.message : String(e)
+      if (/\b5\d\d\b/.test(msg) || /Bookmarks API 5/.test(msg)) {
+        retries++
+        const backoff = Math.min(30_000, 1000 * 2 ** Math.min(retries, 4))
+        if (retries > maxRetries || retryBudgetUsed + backoff > maxRetryBudgetMs) {
+          counters.errors++
+          throw e
+        }
+        retryBudgetUsed += backoff
+        try {
+          await sleep(backoff)
+        } catch (sleepError) {
+          if (opts.signal?.aborted || isAbortError(sleepError)) {
+            return { counters, lastCursor, stoppedReason: 'cancelled' }
+          }
+          throw sleepError
+        }
+        page--
         continue
       }
       throw e
@@ -254,18 +353,44 @@ export async function iterateBookmarks(opts: {
   return { counters, lastCursor, stoppedReason: 'max_pages' }
 }
 
-/** Rough cost estimate: $0.001 per Owned Read (document as estimate only). */
-export function estimateBookmarkCost(estimatedReads: number): {
+/** Owned Read pricing is per resource returned, not per HTTP request. */
+export function estimateBookmarkCost(estimatedResources: number): {
   reads: number
   usdEstimate: number
   disclaimer: string
   docsUrl: string
 } {
   return {
-    reads: estimatedReads,
-    usdEstimate: estimatedReads * 0.001,
+    reads: estimatedResources,
+    usdEstimate: estimatedResources * 0.001,
     disclaimer:
       'Estimación no vinculante. Las tarifas de la API de X pueden cambiar; consulta la documentación oficial.',
-    docsUrl: 'https://developer.x.com/en/docs/x-api',
+    docsUrl: 'https://docs.x.com/x-api/getting-started/pricing',
   }
+}
+
+/**
+ * Deduplicate normalized bookmarks by sourceId (tweet id).
+ * Reordering / repeating pages must not create duplicate logical rows.
+ */
+export function dedupeBySourceId(items: NormalizedBookmark[]): NormalizedBookmark[] {
+  const seen = new Map<string, NormalizedBookmark>()
+  for (const item of items) {
+    if (!seen.has(item.sourceId)) seen.set(item.sourceId, item)
+  }
+  return [...seen.values()]
+}
+
+/**
+ * Merge multi-page import batches: same sourceId → same final state (last write wins for mutable fields).
+ * Importing the same batch N times yields identical key set.
+ */
+export function mergeImportBatches(batches: NormalizedBookmark[][]): Map<string, NormalizedBookmark> {
+  const state = new Map<string, NormalizedBookmark>()
+  for (const batch of batches) {
+    for (const item of batch) {
+      state.set(item.sourceId, item)
+    }
+  }
+  return state
 }

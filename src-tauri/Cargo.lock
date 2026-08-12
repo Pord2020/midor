@@ -2083,7 +2083,7 @@ dependencies = [
 
 [[package]]
 name = "midor"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "dirs-next",
  "log",

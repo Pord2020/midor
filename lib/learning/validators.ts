@@ -128,9 +128,13 @@ export function validateEdges(
 }
 
 /** Mark stuck generating paths as error after maxAgeMs. */
-export function isStaleGenerating(generatingSince: Date | null | undefined, maxAgeMs = 15 * 60 * 1000): boolean {
+export function isStaleGenerating(
+  generatingSince: Date | null | undefined,
+  maxAgeMs = 15 * 60 * 1000,
+  nowMs: number = Date.now(),
+): boolean {
   if (!generatingSince) return false
-  return Date.now() - generatingSince.getTime() > maxAgeMs
+  return nowMs - generatingSince.getTime() > maxAgeMs
 }
 
 export function assertNoIssues(issues: ValidationIssue[]): void {

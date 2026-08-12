@@ -260,10 +260,6 @@ export async function POST(req: NextRequest) {
             tab: p.tab,
           }
           break
-        case 'master_step':
-          if (!p.stepId) throw new Error('stepId required')
-          action = { type: 'master_step' as const, stepId: p.stepId }
-          break
         default:
           return NextResponse.json({ error: 'Unknown progress type' }, { status: 400 })
       }

@@ -127,7 +127,7 @@ export default function NodePage({ params }: { params: Promise<{ id: string }> }
       </h1>
       {author && <p className="text-sm text-zinc-400 mb-4">{author}</p>}
 
-      <code className="block text-[11px] text-zinc-600 font-mono mb-6 break-all">
+      <code className="block text-xs text-zinc-400 font-mono mb-6 break-all">
         {node.vaultPath}
       </code>
 
@@ -145,7 +145,7 @@ export default function NodePage({ params }: { params: Promise<{ id: string }> }
         )}
         <Link
           href={`/ask?q=${encodeURIComponent(`Explícame y conecta: ${node.title}`)}`}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--apple-purple)] hover:brightness-110 text-[var(--apple-label)] text-sm font-medium"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-600 text-white text-sm font-medium"
         >
           <MessageSquare size={14} /> Preguntar
         </Link>
@@ -310,7 +310,7 @@ export default function NodePage({ params }: { params: Promise<{ id: string }> }
             Prerequisitos ({prereqs.length})
           </h2>
           {prereqs.length === 0 ? (
-            <p className="text-xs text-zinc-600">Sin edges de prerequisito aún.</p>
+            <p className="text-xs text-zinc-400">Sin edges de prerequisito aún.</p>
           ) : (
             <ul className="space-y-1.5">
               {prereqs.map((p) => (
@@ -321,7 +321,7 @@ export default function NodePage({ params }: { params: Promise<{ id: string }> }
                   >
                     {p.title}
                     {p.strength && (
-                      <span className="text-[10px] text-zinc-600 ml-1">{p.strength}</span>
+                      <span className="text-[10px] text-zinc-400 ml-1">{p.strength}</span>
                     )}
                   </Link>
                 </li>
@@ -334,7 +334,7 @@ export default function NodePage({ params }: { params: Promise<{ id: string }> }
             Desbloquea ({unlocks.length})
           </h2>
           {unlocks.length === 0 ? (
-            <p className="text-xs text-zinc-600">Nadie lo declara como prereq aún.</p>
+            <p className="text-xs text-zinc-400">Nadie lo declara como prereq aún.</p>
           ) : (
             <ul className="space-y-1.5">
               {unlocks.map((p) => (
@@ -371,7 +371,7 @@ export default function NodePage({ params }: { params: Promise<{ id: string }> }
         </section>
       )}
 
-      <p className="mt-10 text-[11px] text-zinc-600">
+      <p className="mt-10 text-xs text-zinc-400">
         El vault Markdown es la SSOT. Esta ficha es de solo lectura — no se borran notas desde
         Midor.
       </p>

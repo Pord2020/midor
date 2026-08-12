@@ -4,6 +4,7 @@ import {
   generatePkce,
   generateState,
   getClientCredentials,
+  isAllowedRedirectUri,
   saveOauthSession,
 } from '@/lib/x/oauth'
 
@@ -23,9 +24,15 @@ export async function GET(req: NextRequest) {
       )
     }
 
-    const redirectUri =
-      req.nextUrl.searchParams.get('redirect_uri') ||
-      `${req.nextUrl.origin}/api/import/x-oauth/callback`
+    const callbackUri = `${req.nextUrl.origin}/api/import/x-oauth/callback`
+    const requestedRedirect = req.nextUrl.searchParams.get('redirect_uri')
+    if (requestedRedirect && !isAllowedRedirectUri(requestedRedirect, [callbackUri])) {
+      return NextResponse.json(
+        { error: 'redirect_uri no permitido; usa el callback exacto mostrado en Ajustes.' },
+        { status: 400 },
+      )
+    }
+    const redirectUri = callbackUri
 
     const { verifier, challenge } = generatePkce()
     const state = generateState()

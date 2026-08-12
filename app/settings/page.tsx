@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import {
   Eye,
   EyeOff,
@@ -33,6 +33,12 @@ const OPENAI_MODELS = [
   { value: 'gpt-4.1-nano', label: 'GPT-4.1 Nano', description: 'Fastest' },
   { value: 'o4-mini', label: 'o4-mini', description: 'Reasoning (mini)' },
   { value: 'o3', label: 'o3', description: 'Reasoning' },
+]
+
+const GEMINI_MODELS = [
+  { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', description: 'Multimodal recomendado' },
+  { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', description: 'Capaz y estable' },
+  { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', description: 'Rápido y económico' },
 ]
 
 
@@ -105,7 +111,7 @@ function ApiKeyField({
 }: {
   label: string
   placeholder: string
-  fieldKey: 'anthropicApiKey' | 'openaiApiKey' | 'xaiApiKey'
+  fieldKey: 'anthropicApiKey' | 'openaiApiKey' | 'xaiApiKey' | 'geminiApiKey'
   hint: string
   docHref: string
   onToast: (t: Toast) => void
@@ -129,11 +135,12 @@ function ApiKeyField({
             ? 'hasOpenaiKey'
             : fieldKey === 'xaiApiKey'
               ? 'hasXaiKey'
-              : 'hasAnthropicKey'
+              : fieldKey === 'geminiApiKey'
+                ? 'hasGeminiKey'
+                : 'hasAnthropicKey'
         const hasKey = d[hasKeyField]
         const masked = d[fieldKey] as string | null
         if (hasKey && masked) setSavedMasked(masked)
-        else if (fieldKey === 'xaiApiKey' && d.envXaiConfigured) setSavedMasked('env.local ••••••••')
       })
       .catch(() => {})
   }, [fieldKey])
@@ -146,6 +153,16 @@ function ApiKeyField({
     setSaving(true)
     setTestState('idle')
     try {
+      if (testProvider) {
+        setTestState('testing')
+        const testRes = await fetch('/api/settings/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: testProvider, candidateKey: key.trim() }),
+        })
+        const tested = await testRes.json() as { working?: boolean; error?: string }
+        if (!tested.working) throw new Error(tested.error ?? 'La prueba de clave falló')
+      }
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -157,9 +174,8 @@ function ApiKeyField({
       }
       setSavedMasked(key.trim().slice(0, 6) + '••••••••' + key.trim().slice(-4))
       setKey('')
-      // Auto-test after save
-      if (testProvider) void handleTest()
-      else onToast({ type: 'success', message: `${label} guardada correctamente` })
+      setTestState(testProvider ? 'ok' : 'idle')
+      onToast({ type: 'success', message: `${label} probada y guardada correctamente` })
     } catch (err) {
       onToast({
         type: 'error',
@@ -310,7 +326,7 @@ function ModelSelector({
   onToast,
 }: {
   models: { value: string; label: string; description: string }[]
-  settingKey: 'anthropicModel' | 'openaiModel' | 'xaiModel'
+    settingKey: 'anthropicModel' | 'openaiModel' | 'xaiModel' | 'geminiModel'
   defaultValue: string
   onToast: (t: Toast) => void
 }) {
@@ -345,9 +361,15 @@ function ModelSelector({
   return (
     <>
       <div className="flex items-center gap-2 mt-2.5">
-        <span className="text-xs text-zinc-500 shrink-0">Modelo:</span>
+        <label
+          htmlFor={`${settingKey}-select`}
+          className="text-xs text-zinc-500 shrink-0"
+        >
+          Modelo:
+        </label>
         <div className="relative flex-1">
           <select
+            id={`${settingKey}-select`}
             value={value}
             onChange={(e) => void handleChange(e.target.value)}
             className="w-full appearance-none pl-3 pr-8 py-2 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--apple-blue)]/35 focus:border-transparent transition-colors cursor-pointer"
@@ -383,8 +405,7 @@ function ModelSelector({
 
 interface CliStatus {
   available: boolean
-  subscriptionType?: string
-  expired?: boolean
+  experimentalEnabled?: boolean
 }
 
 function ClaudeCliStatusBox() {
@@ -399,33 +420,16 @@ function ClaudeCliStatusBox() {
 
   if (status === null) return null // loading — don't flash UI
 
-  if (status.available && !status.expired) {
-    const tier = status.subscriptionType
-      ? status.subscriptionType.charAt(0).toUpperCase() + status.subscriptionType.slice(1)
-      : 'CLI'
+  if (status.available) {
     return (
       <div className="flex gap-3 p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 mb-5">
         <Check size={15} className="text-emerald-400 shrink-0 mt-0.5" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-emerald-300">
-            Claude CLI detectado — no se necesita clave API
+            Claude CLI local disponible (experimental)
           </p>
           <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-            Sesión iniciada como <span className="text-zinc-300">{tier}</span> vía Claude Code. Midor puede usar la suscripción; una clave API abajo tiene prioridad.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  if (status.available && status.expired) {
-    return (
-      <div className="flex gap-3 p-3.5 rounded-xl bg-amber-500/5 border border-amber-500/20 mb-5">
-        <AlertCircle size={15} className="text-amber-400 shrink-0 mt-0.5" />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-amber-300">Sesión de Claude CLI expirada</p>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            Ejecuta <span className="font-mono text-zinc-300">claude</span> en tu terminal para renovar la sesión, luego recarga esta página.
+            Sólo algunas tareas admiten este puente local. No es SSO de Midor, no garantiza cobertura completa y no reemplaza una clave API para todas las funciones.
           </p>
         </div>
       </div>
@@ -436,9 +440,9 @@ function ClaudeCliStatusBox() {
     <div className="flex gap-3 p-3.5 rounded-xl bg-zinc-800/60 border border-zinc-700 mb-5">
       <Terminal size={15} className="text-zinc-400 shrink-0 mt-0.5" />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-zinc-200">No se detectó Claude CLI</p>
+        <p className="text-sm font-medium text-zinc-200">CLI local desactivada por seguridad</p>
         <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-          Instala Claude Code e inicia sesión para omitir la clave API por completo, o pega tu clave API abajo.
+          La clave API BYOK es el camino compatible con todas las funciones. El puente CLI requiere activación explícita con <code className="font-mono">MIDOR_ENABLE_EXPERIMENTAL_CLI=1</code>.
         </p>
       </div>
     </div>
@@ -446,44 +450,27 @@ function ClaudeCliStatusBox() {
 }
 
 function CodexCliStatusBox() {
-  const [status, setStatus] = useState<{ available: boolean; expired?: boolean; planType?: string; authMode?: string } | null>(null)
+  const [status, setStatus] = useState<{ available: boolean; experimentalEnabled?: boolean } | null>(null)
 
   useEffect(() => {
     fetch('/api/settings/cli-status')
       .then((r) => r.json())
-      .then((d: { codex?: { available: boolean; expired?: boolean; planType?: string; authMode?: string } }) => setStatus(d.codex ?? { available: false }))
+      .then((d: { codex?: { available: boolean; experimentalEnabled?: boolean } }) => setStatus(d.codex ?? { available: false }))
       .catch(() => setStatus({ available: false }))
   }, [])
 
   if (status === null) return null
 
-  if (status.available && !status.expired) {
-    const tier = status.planType
-      ? status.planType.charAt(0).toUpperCase() + status.planType.slice(1)
-      : 'CLI'
+  if (status.available) {
     return (
       <div className="flex gap-3 p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 mb-5">
         <Check size={15} className="text-emerald-400 shrink-0 mt-0.5" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-emerald-300">
-            Codex CLI detectado — no se necesita clave API
+            Codex CLI local disponible (experimental)
           </p>
           <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-            Sesión iniciada como <span className="text-zinc-300">{tier}</span> vía Codex CLI. Una clave API abajo tiene prioridad.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  if (status.available && status.expired) {
-    return (
-      <div className="flex gap-3 p-3.5 rounded-xl bg-amber-500/5 border border-amber-500/20 mb-5">
-        <AlertCircle size={15} className="text-amber-400 shrink-0 mt-0.5" />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-amber-300">Sesión de Codex CLI expirada</p>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            Ejecuta <span className="font-mono text-zinc-300">codex</span> en tu terminal para renovar, luego recarga esta página.
+            Sólo algunas tareas admiten este puente local. No es un login general de OpenAI para Midor y no reemplaza una clave API para cobertura completa.
           </p>
         </div>
       </div>
@@ -494,21 +481,19 @@ function CodexCliStatusBox() {
     <div className="flex gap-3 p-3.5 rounded-xl bg-zinc-800/60 border border-zinc-700 mb-5">
       <Terminal size={15} className="text-zinc-400 shrink-0 mt-0.5" />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-zinc-200">No se detectó Codex CLI</p>
+        <p className="text-sm font-medium text-zinc-200">CLI local desactivada por seguridad</p>
         <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-          Instala Codex CLI e inicia sesión para omitir la clave API por completo, o pega tu clave API de OpenAI abajo.
+          La clave API BYOK es el camino compatible con todas las funciones. El puente CLI requiere activación explícita con <code className="font-mono">MIDOR_ENABLE_EXPERIMENTAL_CLI=1</code>.
         </p>
       </div>
     </div>
   )
 }
 
-type AIProvider = 'xai' | 'anthropic' | 'openai'
+type AIProvider = 'xai' | 'anthropic' | 'openai' | 'gemini'
 
 const XAI_MODELS = [
-  { value: 'grok-3', label: 'Grok 3', description: 'Recomendado' },
-  { value: 'grok-3-mini', label: 'Grok 3 Mini', description: 'Rápido' },
-  { value: 'grok-2-1212', label: 'Grok 2', description: 'Legacy' },
+  { value: 'grok-4.5', label: 'Grok 4.5', description: 'Texto e imagen' },
 ]
 
 function ProviderToggle({ value, onChange }: { value: AIProvider; onChange: (v: AIProvider) => void }) {
@@ -516,6 +501,7 @@ function ProviderToggle({ value, onChange }: { value: AIProvider; onChange: (v: 
     { id: 'xai', label: 'xAI (Grok)', active: 'bg-violet-600 text-[var(--apple-label)] shadow-sm' },
     { id: 'anthropic', label: 'Anthropic', active: 'bg-indigo-600 text-[var(--apple-label)] shadow-sm' },
     { id: 'openai', label: 'OpenAI', active: 'bg-emerald-600 text-[var(--apple-label)] shadow-sm' },
+    { id: 'gemini', label: 'Gemini', active: 'bg-blue-600 text-[var(--apple-label)] shadow-sm' },
   ]
   return (
     <div className="flex items-center gap-1 p-1 rounded-[12px] glass-thin mb-5">
@@ -538,16 +524,23 @@ function ApiKeySection({ onToast }: { onToast: (t: Toast) => void }) {
   const [provider, setProvider] = useState<AIProvider | null>(null)
   const [envXai, setEnvXai] = useState(false)
   const [envCompatible, setEnvCompatible] = useState(false)
+  const [envGemini, setEnvGemini] = useState(false)
+  const [envOpenai, setEnvOpenai] = useState(false)
+  const [envAnthropic, setEnvAnthropic] = useState(false)
 
   useEffect(() => {
     fetch('/api/settings')
       .then((r) => r.json())
-      .then((d: { provider?: string; envXaiConfigured?: boolean; compatibleEnvConfigured?: boolean }) => {
+      .then((d: { provider?: string; envXaiConfigured?: boolean; envGeminiConfigured?: boolean; envOpenaiConfigured?: boolean; envAnthropicConfigured?: boolean; compatibleEnvConfigured?: boolean }) => {
         if (d.provider === 'openai') setProvider('openai')
         else if (d.provider === 'anthropic') setProvider('anthropic')
+        else if (d.provider === 'gemini') setProvider('gemini')
         else setProvider('xai')
         setEnvXai(!!d.envXaiConfigured)
         setEnvCompatible(!!d.compatibleEnvConfigured)
+        setEnvGemini(!!d.envGeminiConfigured)
+        setEnvOpenai(!!d.envOpenaiConfigured)
+        setEnvAnthropic(!!d.envAnthropicConfigured)
       })
       .catch(() => setProvider('xai'))
   }, [])
@@ -566,6 +559,7 @@ function ApiKeySection({ onToast }: { onToast: (t: Toast) => void }) {
         xai: 'xAI Grok',
         openai: 'OpenAI',
         anthropic: 'Anthropic',
+        gemini: 'Google Gemini',
       }
       onToast({ type: 'success', message: `Cambiado a ${labels[newProvider]}` })
     } catch {
@@ -600,7 +594,7 @@ function ApiKeySection({ onToast }: { onToast: (t: Toast) => void }) {
         <div className="space-y-5">
           {envXai && (
             <div className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
-              XAI_API_KEY detectada en <code className="font-mono">.env.local</code> — lista para usar.
+              XAI_API_KEY detectada en el entorno local. No se almacena ni se elimina desde esta pantalla.
             </div>
           )}
           <div>
@@ -616,11 +610,11 @@ function ApiKeySection({ onToast }: { onToast: (t: Toast) => void }) {
             <ModelSelector
               models={XAI_MODELS}
               settingKey="xaiModel"
-              defaultValue="grok-3"
+              defaultValue="grok-4.5"
               onToast={onToast}
             />
             <p className="text-xs text-zinc-500 mt-1.5">
-              Usado para Ask, Learn cards e inferencia de prerequisitos.
+              La clave API BYOK es compatible con todas las funciones de IA de Midor.
             </p>
           </div>
         </div>
@@ -628,6 +622,11 @@ function ApiKeySection({ onToast }: { onToast: (t: Toast) => void }) {
 
       {provider === 'anthropic' && (
         <>
+          {envAnthropic && (
+            <div className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2 mb-4">
+              ANTHROPIC_API_KEY detectada en el entorno local. No se almacena ni se elimina desde esta pantalla.
+            </div>
+          )}
           <ClaudeCliStatusBox />
           <div className="space-y-5">
             <div>
@@ -653,6 +652,11 @@ function ApiKeySection({ onToast }: { onToast: (t: Toast) => void }) {
 
       {provider === 'openai' && (
         <>
+          {envOpenai && !envCompatible && (
+            <div className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2 mb-4">
+              OPENAI_API_KEY detectada en el entorno local. No se almacena ni se elimina desde esta pantalla.
+            </div>
+          )}
           {envCompatible && (
             <div className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
               Gateway OpenAI-compatible detectado. Midor usará <code className="font-mono">MIDOR_LLM_BASE_URL</code>, su key y el modelo definido en <code className="font-mono">MIDOR_LLM_MODEL</code>.
@@ -680,8 +684,32 @@ function ApiKeySection({ onToast }: { onToast: (t: Toast) => void }) {
           </div>
         </>
       )}
+      {provider === 'gemini' && (
+        <div className="space-y-5">
+          {envGemini && (
+            <div className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
+              GEMINI_API_KEY detectada en el entorno local. No se almacena ni se elimina desde esta pantalla.
+            </div>
+          )}
+          <ApiKeyField
+            label="Google Gemini"
+            placeholder="AIza..."
+            fieldKey="geminiApiKey"
+            hint="Clave BYOK de Google AI Studio. El consumo se carga al proyecto asociado a la clave."
+            docHref="https://aistudio.google.com/apikey"
+            onToast={onToast}
+            testProvider="gemini"
+          />
+          <ModelSelector
+            models={GEMINI_MODELS}
+            settingKey="geminiModel"
+            defaultValue="gemini-3.6-flash"
+            onToast={onToast}
+          />
+        </div>
+      )}
       <p className="text-xs text-zinc-600 mt-4">
-        Las keys configuradas en Settings quedan en SQLite local; los gateways compatibles pueden configurarse con variables <code className="font-mono">MIDOR_LLM_*</code>.
+        Una clave BYOK del proveedor activo cubre Ask, búsqueda, categorización, visión, aprendizaje y semanario. No es SSO: cada API tiene facturación y límites propios. Las claves quedan sólo en el almacenamiento local de Midor.
       </p>
     </Section>
   )
@@ -812,43 +840,6 @@ function DangerZoneSection({ onToast }: { onToast: (t: Toast) => void }) {
   )
 }
 
-/* eslint-disable @typescript-eslint/no-unused-vars -- kept as a dormant settings section for the next UI pass. */
-const TECH_STACK = [
-  { label: 'Next.js 15', color: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
-  { label: 'Prisma + SQLite', color: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
-  { label: 'Anthropic / OpenAI', color: 'bg-blue-500/10 text-blue-300 border-blue-500/20' },
-  { label: 'React Flow', color: 'bg-zinc-800 text-zinc-300 border-zinc-700' },
-  { label: 'Tailwind CSS', color: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/20' },
-]
-
-function AboutSection() {
-  return (
-    <Section icon={Info} title="Acerca de Midor Studio" description="Capa web del Second Brain">
-      <p className="text-sm text-zinc-400 leading-relaxed mb-5">
-        Midor Studio indexa tu vault Obsidian y te deja preguntar, estudiar y armar rutas sobre tu conocimiento.
-        El Markdown del Second Brain es la fuente de verdad; SQLite es solo caché.
-      </p>
-
-      {/* Builder row */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <a
-          href="https://x.com/pato_enes_"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-zinc-800/50 border border-zinc-700/50 hover:border-[var(--glass-highlight)] hover:bg-zinc-800 transition-all group flex-1"
-        >
-          <span className="text-base leading-none">𝕏</span>
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-zinc-200 group-hover:text-[var(--apple-label)] transition-colors">@pato_enes_</p>
-            <p className="text-[11px] text-zinc-600">Desarrollado por</p>
-          </div>
-          <ExternalLink size={12} className="text-zinc-600 group-hover:text-zinc-400 transition-colors ml-auto shrink-0" />
-        </a>
-      </div>
-    </Section>
-  )
-}
-
 function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
@@ -861,10 +852,16 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
     name: string | null
     lastSync: string | null
     hasClientId: boolean
-    costEstimate7d?: { usdEstimate: number; disclaimer: string; docsUrl: string; reads: number }
-    costEstimate60d?: { usdEstimate: number; reads: number }
+    costEstimate7d?: {
+      estimatedRequests: number
+      ownedReadUsdPerResource: number
+      disclaimer: string
+      docsUrl: string
+    }
+    costEstimate60d?: { estimatedRequests: number }
   } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [callbackUrl, setCallbackUrl] = useState('/api/import/x-oauth/callback')
 
   async function refreshStatus() {
     try {
@@ -877,6 +874,7 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
   }
 
   useEffect(() => {
+    setCallbackUrl(`${window.location.origin}/api/import/x-oauth/callback`)
     fetch('/api/settings')
       .then((r) => r.json())
       .then((d: Record<string, unknown>) => {
@@ -971,10 +969,6 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
     }
   }
 
-  const callbackUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/api/import/x-oauth/callback`
-    : '/api/import/x-oauth/callback'
-
   const statusLabel =
     conn?.status === 'connected'
       ? 'Conectado'
@@ -988,7 +982,7 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
     <Section
       icon={Shield}
       title="X (Twitter) OAuth 2.0"
-      description="API oficial con PKCE. El sync por cookies auth_token/ct0 está deprecado."
+      description="API oficial con PKCE. La importación por cookies fue retirada."
     >
       <div className="space-y-4">
         <div
@@ -1091,10 +1085,11 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
 
         {conn?.costEstimate7d && (
           <p className="text-xs text-zinc-500 leading-relaxed">
-            Estimación 7 días: ~{conn.costEstimate7d.reads} lecturas / ~US${conn.costEstimate7d.usdEstimate.toFixed(3)}.
-            Backfill 60 días: ~{conn.costEstimate60d?.reads ?? '—'} lecturas.
+            Solicitudes orientativas: 7 días ~{conn.costEstimate7d.estimatedRequests}; 60 días ~
+            {conn.costEstimate60d?.estimatedRequests ?? '—'}. Owned Read: US$
+            {conn.costEstimate7d.ownedReadUsdPerResource.toFixed(3)} por recurso devuelto.
             {' '}{conn.costEstimate7d.disclaimer}{' '}
-            <a href={conn.costEstimate7d.docsUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--apple-blue)] hover:underline">
+            <a href={conn.costEstimate7d.docsUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--apple-blue)] underline underline-offset-2">
               Docs API X
             </a>
           </p>
@@ -1106,7 +1101,7 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
           </p>
           <p>
             Obtén credenciales en el{' '}
-            <a href="https://developer.x.com/en/portal/dashboard" target="_blank" rel="noopener noreferrer" className="text-[var(--apple-blue)] hover:underline">
+            <a href="https://developer.x.com/en/portal/dashboard" target="_blank" rel="noopener noreferrer" className="text-[var(--apple-blue)] underline underline-offset-2">
               Portal de Desarrolladores de X
             </a>
           </p>
@@ -1114,15 +1109,13 @@ function XOAuthSection({ onToast }: { onToast: (t: Toast) => void }) {
             URL de callback: <code className="bg-zinc-800 px-1.5 py-0.5 rounded font-mono text-zinc-400">{callbackUrl}</code>
           </p>
           <p className="text-amber-600/80">
-            El ingreso de cookies auth_token/ct0 y GraphQL interno ya no está soportado (HTTP 410).
+            Las rutas de cookies auth_token/ct0 y GraphQL interno fueron retiradas (HTTP 410); los bookmarks ya importados se conservan.
           </p>
         </div>
       </div>
     </Section>
   )
 }
-/* eslint-enable @typescript-eslint/no-unused-vars */
-
 export default function SettingsPage() {
   const [toast, setToast] = useState<Toast | null>(null)
   const mounted = typeof window !== 'undefined'
@@ -1131,10 +1124,10 @@ export default function SettingsPage() {
     lastSync: null,
   })
 
-  function showToast(t: Toast) {
+  const showToast = useCallback((t: Toast) => {
     setToast(t)
     setTimeout(() => setToast(null), 4000)
-  }
+  }, [])
 
   useEffect(() => {
     fetch('/api/settings')
@@ -1178,7 +1171,7 @@ export default function SettingsPage() {
             <div>
               <span className="text-zinc-500 text-xs">Ruta</span>
               <p className="font-mono text-xs text-zinc-300 break-all">
-                {vaultInfo.path ?? '/Users/witi/Documents/Midor/Second Brain'}
+                {vaultInfo.path ?? 'No configurado — ve a Capturar → Sincronizar vault'}
               </p>
             </div>
             <div>
@@ -1198,6 +1191,8 @@ export default function SettingsPage() {
 
         <ApiKeySection onToast={showToast} />
 
+        <XOAuthSection onToast={showToast} />
+
         <DataSection />
 
         <DangerZoneSection onToast={showToast} />
@@ -1212,7 +1207,7 @@ export default function SettingsPage() {
 
         <Section icon={Info} title="Acerca de Midor Studio" description="Capa web del Second Brain">
           <p className="text-sm text-zinc-400 leading-relaxed">
-            Midor Studio indexa tu vault Obsidian (raw + wiki), te deja preguntar con Grok,
+            Midor Studio indexa tu vault Obsidian (raw + wiki), te deja preguntar con el proveedor de IA activo,
             explorar el grafo, armar rutas de aprendizaje y capturar URLs. No sustituye la
             ingesta del vault: la complementa.
           </p>

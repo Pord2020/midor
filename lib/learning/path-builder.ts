@@ -42,6 +42,22 @@ export function stableFamilyKey(opts: {
   return `path_${hash}`
 }
 
+/** Next version under a family: exactly +1 over latest (null/0 → 1). Does not mutate past. */
+export function nextPathVersion(latestVersion: number | null | undefined): number {
+  return (latestVersion ?? 0) + 1
+}
+
+/**
+ * Ready uniqueness: at most one ready path per familyKey after supersede.
+ * Past versions may remain as superseded; ready count ≤ 1.
+ */
+export function atMostOneReadyPerFamily(
+  paths: Array<{ familyKey: string; status: string }>,
+  familyKey: string,
+): boolean {
+  return paths.filter((p) => p.familyKey === familyKey && p.status === 'ready').length <= 1
+}
+
 export type BuildPathOptions = {
   goalId?: string
   seedIds: string[]
@@ -242,7 +258,7 @@ export async function buildPathFromSeeds(opts: BuildPathOptions) {
     }
   }
 
-  const version = (latest2?.version ?? latest?.version ?? 0) + 1
+  const version = nextPathVersion(latest2?.version ?? latest?.version)
   if (latest2?.status === 'ready' || latest?.status === 'ready') {
     const toSuper = latest2?.status === 'ready' ? latest2 : latest
     if (toSuper) {

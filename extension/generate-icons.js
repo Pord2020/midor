@@ -82,7 +82,6 @@ function makePNG(size) {
 // Returns true if pixel at normalized (nx, ny) is part of the letter "S"
 function drawS(nx, ny) {
   const thick = 0.18
-  const cx = 0.5
   const topY = 0.12, midY = 0.5, botY = 0.88
   const left = 0.15, right = 0.85
 

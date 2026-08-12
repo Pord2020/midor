@@ -3,6 +3,7 @@ import prisma from '@/lib/db'
 import { claudePrompt, getCliAvailability, modelNameToCliAlias } from '@/lib/claude-cli-auth'
 import { getActiveModel, getProvider } from '@/lib/settings'
 import { resolveAIClient } from '@/lib/ai-client'
+import { providerApiKeySetting } from '@/lib/provider-config'
 
 type Params = { params: Promise<{ slug: string }> }
 
@@ -100,17 +101,13 @@ ${snippets.join('\n\n')}`
 
     // Fall back to AI client (SDK)
     if (!summary) {
-      const keyName = provider === 'openai'
-        ? 'openaiApiKey'
-        : provider === 'xai'
-          ? 'xaiApiKey'
-          : 'anthropicApiKey'
+      const keyName = providerApiKeySetting(provider)
       const setting = await prisma.setting.findUnique({ where: { key: keyName } })
       const client = await resolveAIClient({ dbKey: setting?.value?.trim() ?? '' }).catch(() => null)
 
       if (!client) {
         return NextResponse.json(
-          { error: 'No AI configured. Add an API key in Settings or log in with Claude CLI.' },
+          { error: 'No AI configured. Add the active provider API key in Settings.' },
           { status: 400 }
         )
       }

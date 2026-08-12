@@ -2,15 +2,21 @@ import path from 'path'
 import fs from 'fs'
 
 /** Absolute path to the Midor Second Brain Obsidian vault. */
-export const DEFAULT_VAULT_PATH =
-  process.env.MIDOR_VAULT_PATH ??
-  path.resolve(process.cwd(), '..', 'Second Brain')
+const FALLBACK_VAULT_PATH = path.resolve(process.cwd(), '..', 'Second Brain')
 
-export function vaultRelative(absPath: string, vaultRoot = DEFAULT_VAULT_PATH): string {
+/** Read dynamically: onboarding can change the desktop vault without restarting Next. */
+export function getConfiguredVaultPath(): string {
+  return path.resolve(process.env.MIDOR_VAULT_PATH?.trim() || FALLBACK_VAULT_PATH)
+}
+
+/** Compatibility for scripts; request-time code should use getConfiguredVaultPath(). */
+export const DEFAULT_VAULT_PATH = getConfiguredVaultPath()
+
+export function vaultRelative(absPath: string, vaultRoot = getConfiguredVaultPath()): string {
   return path.relative(vaultRoot, absPath).split(path.sep).join('/')
 }
 
-export function vaultAbsolute(relPath: string, vaultRoot = DEFAULT_VAULT_PATH): string {
+export function vaultAbsolute(relPath: string, vaultRoot = getConfiguredVaultPath()): string {
   return path.join(vaultRoot, ...relPath.split('/'))
 }
 
@@ -27,7 +33,7 @@ export function resolveAllowedVaultPath(requested?: string | null): {
   ok: false
   error: string
 } {
-  const allowed = path.resolve(DEFAULT_VAULT_PATH)
+  const allowed = getConfiguredVaultPath()
   const realpath = (value: string): string | null => {
     try { return fs.realpathSync(value) } catch { return null }
   }

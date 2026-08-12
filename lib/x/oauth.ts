@@ -2,15 +2,32 @@
  * X (Twitter) OAuth 2.0 Authorization Code + PKCE.
  * Tokens stored via desktop secrets abstraction — never plain Setting for access/refresh.
  */
-import crypto from 'crypto'
 import fs from 'fs'
 import prisma from '@/lib/db'
 import { secretsEnvPath, parseEnvFile, writeSecretsFile, loadSecretsFileIntoEnv } from '@/lib/desktop-secrets'
+import {
+  addOauthSession,
+  generatePkce as pureGeneratePkce,
+  generateState as pureGenerateState,
+  mergeRefreshedTokens as pureMergeRefreshedTokens,
+  parseOauthSessions,
+  serializeOauthSessions,
+  takeOauthSession,
+} from '@/lib/x/oauth-pure'
+
+export {
+  verifyPkce,
+  isAllowedRedirectUri,
+  mergeRefreshedTokens,
+} from '@/lib/x/oauth-pure'
 
 const AUTH_URL = 'https://twitter.com/i/oauth2/authorize'
 const TOKEN_URL = 'https://api.x.com/2/oauth2/token'
 const REVOKE_URL = 'https://api.x.com/2/oauth2/revoke'
 const SCOPES = ['bookmark.read', 'tweet.read', 'users.read', 'offline.access']
+const OAUTH_SESSION_KEY = 'x_oauth_session'
+const MAX_OAUTH_SESSIONS = 8
+const X_HTTP_TIMEOUT_MS = 15_000
 
 const TOKEN_KEYS = {
   access: 'X_ACCESS_TOKEN',
@@ -20,6 +37,43 @@ const TOKEN_KEYS = {
   username: 'X_USERNAME',
   name: 'X_DISPLAY_NAME',
 } as const
+
+/** In-memory mirror of access token after refresh/disconnect for immediate consistency. */
+let memoryTokenSnapshot: {
+  accessToken: string | null
+  refreshToken: string | null
+  expiresAt: number | null
+} | null = null
+
+let oauthSessionTail: Promise<void> = Promise.resolve()
+
+async function withOauthSessionLock<T>(work: () => Promise<T>): Promise<T> {
+  const previous = oauthSessionTail
+  let release!: () => void
+  oauthSessionTail = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await previous
+  try {
+    return await work()
+  } finally {
+    release()
+  }
+}
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit,
+  timeoutMs = X_HTTP_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 export function getScopes(): string[] {
   return [...SCOPES]
@@ -40,18 +94,12 @@ export async function getClientCredentials(): Promise<{
   }
 }
 
-function b64url(buf: Buffer): string {
-  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
 export function generatePkce(): { verifier: string; challenge: string } {
-  const verifier = b64url(crypto.randomBytes(32))
-  const challenge = b64url(crypto.createHash('sha256').update(verifier).digest())
-  return { verifier, challenge }
+  return pureGeneratePkce()
 }
 
 export function generateState(): string {
-  return b64url(crypto.randomBytes(16))
+  return pureGenerateState()
 }
 
 export async function saveOauthSession(data: {
@@ -59,39 +107,64 @@ export async function saveOauthSession(data: {
   verifier: string
   redirectUri: string
 }): Promise<void> {
-  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString()
-  await prisma.setting.upsert({
-    where: { key: 'x_oauth_session' },
-    create: {
-      key: 'x_oauth_session',
-      value: JSON.stringify({ ...data, expires }),
-    },
-    update: {
-      value: JSON.stringify({ ...data, expires }),
-    },
+  await withOauthSessionLock(async () => {
+    const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString()
+    const row = await prisma.setting.findUnique({ where: { key: OAUTH_SESSION_KEY } })
+    const map = parseOauthSessions(row?.value)
+    const next = addOauthSession(
+      map,
+      { ...data, expires },
+      MAX_OAUTH_SESSIONS,
+    )
+    const value = serializeOauthSessions(next)
+    await prisma.setting.upsert({
+      where: { key: OAUTH_SESSION_KEY },
+      create: { key: OAUTH_SESSION_KEY, value },
+      update: { value },
+    })
   })
 }
 
+/**
+ * Consume only the matching OAuth state.
+ * Incorrect state never clears a different legitimate parallel session.
+ */
 export async function consumeOauthSession(state: string): Promise<{
   verifier: string
   redirectUri: string
 } | null> {
-  const row = await prisma.setting.findUnique({ where: { key: 'x_oauth_session' } })
-  if (!row) return null
-  try {
-    const data = JSON.parse(row.value) as {
-      state: string
-      verifier: string
-      redirectUri: string
-      expires: string
+  return withOauthSessionLock(async () => {
+    const row = await prisma.setting.findUnique({ where: { key: OAUTH_SESSION_KEY } })
+    if (!row) return null
+    const map = parseOauthSessions(row.value)
+    const taken = takeOauthSession(map, state, Date.now())
+    if (!taken) {
+      // Persist pruned expired sessions only; keep valid others.
+      const keep = parseOauthSessions(row.value)
+      const now = Date.now()
+      for (const [k, v] of [...keep.entries()]) {
+        if (new Date(v.expires).getTime() < now) keep.delete(k)
+      }
+      if (keep.size === 0) {
+        await prisma.setting.delete({ where: { key: OAUTH_SESSION_KEY } }).catch(() => {})
+      } else if (keep.size !== map.size) {
+        await prisma.setting.update({
+          where: { key: OAUTH_SESSION_KEY },
+          data: { value: serializeOauthSessions(keep) },
+        })
+      }
+      return null
     }
-    await prisma.setting.delete({ where: { key: 'x_oauth_session' } }).catch(() => {})
-    if (data.state !== state) return null
-    if (new Date(data.expires).getTime() < Date.now()) return null
-    return { verifier: data.verifier, redirectUri: data.redirectUri }
-  } catch {
-    return null
-  }
+    if (taken.next.size === 0) {
+      await prisma.setting.delete({ where: { key: OAUTH_SESSION_KEY } }).catch(() => {})
+    } else {
+      await prisma.setting.update({
+        where: { key: OAUTH_SESSION_KEY },
+        data: { value: serializeOauthSessions(taken.next) },
+      })
+    }
+    return { verifier: taken.session.verifier, redirectUri: taken.session.redirectUri }
+  })
 }
 
 export function buildAuthorizeUrl(params: {
@@ -139,7 +212,7 @@ export async function exchangeCode(params: {
     client_id: clientId,
   })
 
-  const res = await fetch(TOKEN_URL, {
+  const res = await fetchWithTimeout(TOKEN_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -173,7 +246,7 @@ export async function refreshAccessToken(refreshToken: string): Promise<{
     client_id: clientId,
   })
 
-  const res = await fetch(TOKEN_URL, {
+  const res = await fetchWithTimeout(TOKEN_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -191,7 +264,7 @@ export async function refreshAccessToken(refreshToken: string): Promise<{
   }>
 }
 
-/** Persist tokens in secrets.env — never log values. */
+/** Persist tokens in secrets.env — never log values. Rotates memory immediately. */
 export function storeTokens(tokens: {
   access_token: string
   refresh_token?: string
@@ -200,9 +273,28 @@ export function storeTokens(tokens: {
   username?: string
   name?: string
 }): void {
-  const expiresAt = tokens.expires_in
-    ? String(Date.now() + tokens.expires_in * 1000)
-    : undefined
+  const expiresAtMs = tokens.expires_in != null
+    ? Date.now() + tokens.expires_in * 1000
+    : null
+  const expiresAt = expiresAtMs != null ? String(expiresAtMs) : undefined
+  memoryTokenSnapshot = {
+    accessToken: tokens.access_token,
+    refreshToken: tokens.refresh_token ?? null,
+    expiresAt: expiresAtMs,
+  }
+  process.env[TOKEN_KEYS.access] = tokens.access_token
+  if (tokens.refresh_token) process.env[TOKEN_KEYS.refresh] = tokens.refresh_token
+  else delete process.env[TOKEN_KEYS.refresh]
+  if (expiresAt) process.env[TOKEN_KEYS.expires] = expiresAt
+  else delete process.env[TOKEN_KEYS.expires]
+  for (const [key, value] of [
+    [TOKEN_KEYS.userId, tokens.userId],
+    [TOKEN_KEYS.username, tokens.username],
+    [TOKEN_KEYS.name, tokens.name],
+  ] as const) {
+    if (value) process.env[key] = value
+    else delete process.env[key]
+  }
   writeSecretsFile({
     [TOKEN_KEYS.access]: tokens.access_token,
     [TOKEN_KEYS.refresh]: tokens.refresh_token,
@@ -214,6 +306,17 @@ export function storeTokens(tokens: {
 }
 
 export function clearTokens(): void {
+  memoryTokenSnapshot = {
+    accessToken: null,
+    refreshToken: null,
+    expiresAt: null,
+  }
+  delete process.env[TOKEN_KEYS.access]
+  delete process.env[TOKEN_KEYS.refresh]
+  delete process.env[TOKEN_KEYS.expires]
+  delete process.env[TOKEN_KEYS.userId]
+  delete process.env[TOKEN_KEYS.username]
+  delete process.env[TOKEN_KEYS.name]
   writeSecretsFile({
     [TOKEN_KEYS.access]: undefined,
     [TOKEN_KEYS.refresh]: undefined,
@@ -241,10 +344,22 @@ export function readStoredTokens(): {
 
   const get = (k: string) => process.env[k] || file[k] || null
   const exp = get(TOKEN_KEYS.expires)
+  // Memory wins after refresh/disconnect (immediate rotation)
+  const accessToken = memoryTokenSnapshot
+    ? memoryTokenSnapshot.accessToken
+    : get(TOKEN_KEYS.access)
+  const refreshToken = memoryTokenSnapshot
+    ? memoryTokenSnapshot.refreshToken
+    : get(TOKEN_KEYS.refresh)
+  const expiresAt = memoryTokenSnapshot
+    ? memoryTokenSnapshot.expiresAt
+    : exp
+      ? Number(exp)
+      : null
   return {
-    accessToken: get(TOKEN_KEYS.access),
-    refreshToken: get(TOKEN_KEYS.refresh),
-    expiresAt: exp ? Number(exp) : null,
+    accessToken,
+    refreshToken,
+    expiresAt,
     userId: get(TOKEN_KEYS.userId),
     username: get(TOKEN_KEYS.username),
     name: get(TOKEN_KEYS.name),
@@ -258,19 +373,28 @@ export async function getValidAccessToken(): Promise<string | null> {
   if (t.expiresAt && t.expiresAt - skew < Date.now() && t.refreshToken) {
     try {
       const refreshed = await refreshAccessToken(t.refreshToken)
+      const merged = pureMergeRefreshedTokens(
+        {
+          accessToken: t.accessToken,
+          refreshToken: t.refreshToken,
+          userId: t.userId ?? undefined,
+        },
+        refreshed,
+      )
       storeTokens({
-        access_token: refreshed.access_token,
-        refresh_token: refreshed.refresh_token ?? t.refreshToken,
-        expires_in: refreshed.expires_in,
+        access_token: merged.access_token,
+        refresh_token: merged.refresh_token,
+        expires_in: merged.expires_in,
         userId: t.userId ?? undefined,
         username: t.username ?? undefined,
         name: t.name ?? undefined,
       })
-      return refreshed.access_token
+      return merged.access_token
     } catch {
       return null
     }
   }
+  if (t.expiresAt && t.expiresAt - skew < Date.now()) return null
   return t.accessToken
 }
 
@@ -279,7 +403,7 @@ export async function fetchMe(accessToken: string): Promise<{
   name: string
   username: string
 }> {
-  const res = await fetch('https://api.x.com/2/users/me?user.fields=name,username', {
+  const res = await fetchWithTimeout('https://api.x.com/2/users/me?user.fields=name,username', {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
   if (!res.ok) throw new Error(`users/me falló (${res.status})`)
@@ -297,7 +421,7 @@ export async function disconnectX(): Promise<void> {
         token_type_hint: 'access_token',
         client_id: clientId,
       })
-      await fetch(REVOKE_URL, {
+      await fetchWithTimeout(REVOKE_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -347,6 +471,19 @@ export async function getConnectionStatus(): Promise<XConnectionStatus> {
     }
   }
 
+  if (t.expiresAt && t.expiresAt - 60_000 < Date.now() && !t.refreshToken) {
+    return {
+      status: 'error',
+      username: t.username,
+      name: t.name,
+      userId: t.userId,
+      lastSync: lastSync?.value ?? null,
+      hasClientId: Boolean(clientId),
+      scopes: SCOPES,
+      error: 'Token expirado sin refresh token; reconecta X.',
+    }
+  }
+
   return {
     status: 'connected',
     username: t.username,
@@ -355,18 +492,5 @@ export async function getConnectionStatus(): Promise<XConnectionStatus> {
     lastSync: lastSync?.value ?? null,
     hasClientId: Boolean(clientId),
     scopes: SCOPES,
-  }
-}
-
-/** For unit tests: pure refresh logic without network. */
-export function mergeRefreshedTokens(
-  prev: { accessToken: string; refreshToken: string; userId?: string },
-  next: { access_token: string; refresh_token?: string; expires_in?: number },
-) {
-  return {
-    access_token: next.access_token,
-    refresh_token: next.refresh_token ?? prev.refreshToken,
-    expires_in: next.expires_in,
-    userId: prev.userId,
   }
 }

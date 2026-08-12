@@ -72,14 +72,15 @@ export async function GET(_request: NextRequest, { params }: Params): Promise<Ne
     })
   } catch (err) {
     const isNotFound =
-      err instanceof Error && err.message.toLowerCase().includes('record to update not found')
+      (typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2025') ||
+      (err instanceof Error && err.message.toLowerCase().includes('record to update not found'))
     if (isNotFound) {
-      return NextResponse.json({ error: 'Shared collection not found' }, { status: 404 })
+      return NextResponse.json({ error: 'Colección compartida no encontrada' }, { status: 404 })
     }
 
     console.error('[shared GET] error:', err)
     return NextResponse.json(
-      { error: `Failed to fetch shared collection: ${err instanceof Error ? err.message : String(err)}` },
+      { error: 'No se pudo abrir la colección compartida.' },
       { status: 500 }
     )
   }

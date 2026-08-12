@@ -19,6 +19,8 @@ const SECRET_KEYS = [
   'GROK_API_KEY',
   'OPENAI_API_KEY',
   'ANTHROPIC_API_KEY',
+  'GEMINI_API_KEY',
+  'GEMINI_MODEL',
   'MIDOR_LLM_API_KEY',
   'MIDOR_LLM_BASE_URL',
   'MIDOR_LLM_PROVIDER',
@@ -112,6 +114,7 @@ const DB_KEY_MAP: Record<string, string> = {
   GROK_API_KEY: 'xaiApiKey',
   OPENAI_API_KEY: 'openaiApiKey',
   ANTHROPIC_API_KEY: 'anthropicApiKey',
+  GEMINI_API_KEY: 'geminiApiKey',
 }
 
 /**

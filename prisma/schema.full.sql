@@ -369,6 +369,7 @@ CREATE TABLE "LearningStepProgress" (
     "reflectionText" TEXT,
     "lastDifficulty" TEXT,
     "errorStreak" INTEGER NOT NULL DEFAULT 0,
+    "hasApplication" BOOLEAN NOT NULL DEFAULT false,
     "lastActivityAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "LearningStepProgress_enrollmentId_fkey" FOREIGN KEY ("enrollmentId") REFERENCES "LearningEnrollment" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "LearningStepProgress_stepId_fkey" FOREIGN KEY ("stepId") REFERENCES "LearningPathStep" ("id") ON DELETE CASCADE ON UPDATE CASCADE
@@ -570,7 +571,7 @@ CREATE INDEX "LearningPathStep_bookmarkId_idx" ON "LearningPathStep"("bookmarkId
 CREATE UNIQUE INDEX "LearningPathStep_pathId_order_key" ON "LearningPathStep"("pathId", "order");
 
 -- CreateIndex
-CREATE INDEX "LearningEnrollment_pathId_idx" ON "LearningEnrollment"("pathId");
+CREATE UNIQUE INDEX "LearningEnrollment_pathId_key" ON "LearningEnrollment"("pathId");
 
 -- CreateIndex
 CREATE INDEX "LearningEnrollment_status_idx" ON "LearningEnrollment"("status");

@@ -53,6 +53,7 @@ describe('wave2 synthetic learning + weekly + taxonomy', () => {
     // Seed nodes + hard prereq chain
     const domains = ['ia', 'sistemas', 'educacion', 'producto', 'historia']
     const ids: string[] = []
+    const seedTime = new Date('2026-07-20T12:00:00.000Z')
     for (let i = 0; i < 36; i++) {
       const area = domains[i % domains.length]!
       const b = await prisma.bookmark.create({
@@ -66,6 +67,8 @@ describe('wave2 synthetic learning + weekly + taxonomy', () => {
           source: 'vault',
           vaultPath: `wiki/${area}-nota-${String(i + 1).padStart(2, '0')}.md`,
           status: 'procesado',
+          importedAt: seedTime,
+          updatedAt: seedTime,
         },
       })
       ids.push(b.id)
@@ -274,21 +277,18 @@ describe('wave2 synthetic learning + weekly + taxonomy', () => {
     // Three weekly editions
     const w1 = await generateWeeklyEdition({
       weekKey: '2026-W30',
-      forceDeterministic: true,
       forceNewVersion: true,
       asOf: new Date('2026-07-20'),
       days: 90,
     })
     const w2 = await generateWeeklyEdition({
       weekKey: '2026-W31',
-      forceDeterministic: true,
       forceNewVersion: true,
       asOf: new Date('2026-07-27'),
       days: 90,
     })
     const w3 = await generateWeeklyEdition({
       weekKey: '2026-W32',
-      forceDeterministic: true,
       forceNewVersion: true,
       asOf: new Date('2026-08-03'),
       days: 90,
@@ -303,7 +303,7 @@ describe('wave2 synthetic learning + weekly + taxonomy', () => {
     assert.ok(archive.length >= 3)
 
     // Idempotent weekly
-    const w1b = await generateWeeklyEdition({ weekKey: '2026-W30', forceDeterministic: true })
+    const w1b = await generateWeeklyEdition({ weekKey: '2026-W30' })
     assert.equal(w1b!.id, w1!.id)
 
     // Vault markdown exists for at least one

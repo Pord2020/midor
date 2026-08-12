@@ -72,7 +72,7 @@ const CONCURRENCY = 12
 
 /**
  * CLI-based vision analysis: passes the image URL in the prompt text.
- * Works with Codex CLI (ChatGPT OAuth) and Claude CLI without needing SDK access.
+ * Experimental local bridge. Disabled by default; BYOK covers all vision paths.
  */
 async function analyzeImageViaCli(imageUrl: string): Promise<string> {
   const provider = await getProvider()
@@ -88,7 +88,7 @@ async function analyzeImageViaCli(imageUrl: string): Promise<string> {
     const jsonMatch = result.data.match(/\{[\s\S]*\}/)
     if (!jsonMatch) return ''
     try { JSON.parse(jsonMatch[0]); return jsonMatch[0] } catch { return '' }
-  } else {
+  } else if (provider === 'anthropic') {
     if (!(await getCliAvailability())) return ''
     const model = await getActiveModel()
     const cliModel = modelNameToCliAlias(model)
@@ -98,6 +98,7 @@ async function analyzeImageViaCli(imageUrl: string): Promise<string> {
     if (!jsonMatch) return ''
     try { JSON.parse(jsonMatch[0]); return jsonMatch[0] } catch { return '' }
   }
+  return ''
 }
 
 async function analyzeImageWithRetry(
@@ -395,7 +396,7 @@ export async function enrichBatchSemanticTags(
     })).filter((r) => r.id)
   }
 
-  // Prefer CLI over SDK
+  // Optional local CLI bridge (disabled unless explicitly enabled).
   if (provider === 'openai') {
     if (await getCodexCliAvailability()) {
       const result = await codexPrompt(prompt, { timeoutMs: 90_000 })
@@ -404,7 +405,7 @@ export async function enrichBatchSemanticTags(
         catch { console.warn('[enrich] Codex CLI response parse failed, falling back to SDK') }
       }
     }
-  } else {
+  } else if (provider === 'anthropic') {
     if (await getCliAvailability()) {
       const model = await getActiveModel()
       const cliModel = modelNameToCliAlias(model)

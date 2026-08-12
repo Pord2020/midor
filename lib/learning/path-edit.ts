@@ -18,7 +18,7 @@ export type StepEdit =
 
 export async function pathHasEvidence(pathId: string): Promise<boolean> {
   const enr = await prisma.learningEnrollment.findFirst({
-    where: { pathId, status: 'active' },
+    where: { pathId },
     include: {
       stepProgress: true,
       attempts: { take: 1 },
@@ -31,22 +31,13 @@ export async function pathHasEvidence(pathId: string): Promise<boolean> {
   )
 }
 
-/** Ensure hard prereqs among path steps keep prerequisite before topic. */
-export async function validateStepPrereqOrder(
+/** Pure hard-prereq order check (prereq must appear before topic). */
+export function checkHardPrereqOrder(
   steps: Array<{ order: number; bookmarkId: string | null }>,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+  edges: Array<{ topicId: string; prerequisiteId: string }>,
+): { ok: true } | { ok: false; message: string } {
   const withBm = steps.filter((s) => s.bookmarkId) as Array<{ order: number; bookmarkId: string }>
   if (withBm.length < 2) return { ok: true }
-  const ids = withBm.map((s) => s.bookmarkId)
-  const edges = await prisma.prerequisiteEdge.findMany({
-    where: {
-      strength: 'hard',
-      topicId: { in: ids },
-      prerequisiteId: { in: ids },
-      status: { not: 'rejected' },
-    },
-    select: { topicId: true, prerequisiteId: true },
-  })
   const orderOf = new Map(withBm.map((s) => [s.bookmarkId, s.order]))
   for (const e of edges) {
     const t = orderOf.get(e.topicId)
@@ -59,6 +50,41 @@ export async function validateStepPrereqOrder(
     }
   }
   return { ok: true }
+}
+
+/** Re-number steps 1..n after move/remove (matches applyPathEdits). */
+export function renumberSteps<T extends { order: number }>(steps: T[]): Array<T & { order: number }> {
+  return steps.map((s, i) => ({ ...s, order: i + 1 }))
+}
+
+/** Orders are unique, positive integers 1..n contiguous. */
+export function pathOrdersAreValid(orders: number[]): boolean {
+  if (!orders.length) return false
+  const sorted = [...orders].sort((a, b) => a - b)
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i] !== i + 1) return false
+  }
+  return new Set(orders).size === orders.length
+}
+
+/** Ensure hard prereqs among path steps keep prerequisite before topic. */
+export async function validateStepPrereqOrder(
+  steps: Array<{ order: number; bookmarkId: string | null }>,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const withBm = steps.filter((s) => s.bookmarkId) as Array<{ order: number; bookmarkId: string }>
+  if (withBm.length < 2) return { ok: true }
+  const ids = withBm.map((s) => s.bookmarkId)
+  // Only accepted hard edges order the path; rejected and pending_review never force order.
+  const edges = await prisma.prerequisiteEdge.findMany({
+    where: {
+      strength: 'hard',
+      topicId: { in: ids },
+      prerequisiteId: { in: ids },
+      status: 'accepted',
+    },
+    select: { topicId: true, prerequisiteId: true },
+  })
+  return checkHardPrereqOrder(steps, edges)
 }
 
 export async function applyPathEdits(pathId: string, edits: StepEdit[]) {
@@ -121,7 +147,7 @@ export async function applyPathEdits(pathId: string, edits: StepEdit[]) {
   }
 
   // Re-number
-  const renumbered = steps.map((s, i) => ({ ...s, order: i + 1 }))
+  const renumbered = renumberSteps(steps)
 
   const inputs: PathStepInput[] = renumbered.map((s) => ({
     order: s.order,

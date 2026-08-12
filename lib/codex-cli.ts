@@ -20,7 +20,7 @@ export interface CodexCliResult<T = unknown> {
 
 export async function isCodexCliAvailable(): Promise<boolean> {
   return new Promise((resolve) => {
-    const proc = spawn('codex', ['--version'], {
+    const proc = spawn('codex', ['login', 'status'], {
       stdio: 'ignore',
       windowsHide: true,
     })
@@ -34,12 +34,15 @@ export async function codexPrompt(
   prompt: string,
   options: CodexCliOptions = {}
 ): Promise<CodexCliResult<string>> {
+  if (process.env.MIDOR_ENABLE_EXPERIMENTAL_CLI !== '1') {
+    return { success: false, error: 'Experimental Codex CLI bridge is disabled.' }
+  }
   const { model, timeoutMs = 120_000 } = options
 
   // Write output to a temp file so we can capture the model's final message cleanly
   const outFile = join(tmpdir(), `codex-out-${randomUUID()}.txt`)
 
-  const args = ['exec', '--output-last-message', outFile]
+  const args = ['exec', '--sandbox', 'read-only', '--output-last-message', outFile]
   if (model) args.push('--model', model)
   args.push(prompt)
 
@@ -81,6 +84,7 @@ let _cliCheckPromise: Promise<boolean> | null = null
 const CLI_CHECK_TTL_MS = 60_000
 
 export async function getCodexCliAvailability(): Promise<boolean> {
+  if (process.env.MIDOR_ENABLE_EXPERIMENTAL_CLI !== '1') return false
   const now = Date.now()
   if (_cliAvailable !== null && now - _cliCheckTime < CLI_CHECK_TTL_MS) return _cliAvailable
   if (_cliCheckPromise) return _cliCheckPromise

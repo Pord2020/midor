@@ -88,8 +88,9 @@ export default function CollectionsPage() {
             <div className="flex gap-3">
               {/* Emoji picker */}
               <div className="shrink-0">
-                <label className="text-xs text-zinc-500 block mb-1">Ícono</label>
+                <label htmlFor="collection-icon" className="text-xs text-zinc-500 block mb-1">Ícono</label>
                 <select
+                  id="collection-icon"
                   value={form.emoji}
                   onChange={(e) => setForm((f) => ({ ...f, emoji: e.target.value }))}
                   className="w-16 px-2 py-2 rounded-lg bg-zinc-800 border border-zinc-700 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--apple-blue)]/35 focus:border-transparent text-center"
@@ -98,8 +99,9 @@ export default function CollectionsPage() {
                 </select>
               </div>
               <div className="flex-1">
-                <label className="text-xs text-zinc-500 block mb-1">Nombre *</label>
+                <label htmlFor="collection-name" className="text-xs text-zinc-500 block mb-1">Nombre *</label>
                 <input
+                  id="collection-name"
                   type="text"
                   value={form.name}
                   onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
@@ -111,8 +113,9 @@ export default function CollectionsPage() {
               </div>
             </div>
             <div>
-              <label className="text-xs text-zinc-500 block mb-1">Descripción</label>
+              <label htmlFor="collection-description" className="text-xs text-zinc-500 block mb-1">Descripción</label>
               <input
+                id="collection-description"
                 type="text"
                 value={form.description}
                 onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
@@ -125,7 +128,10 @@ export default function CollectionsPage() {
               <div className="flex gap-2">
                 {COLORS.map((c) => (
                   <button
+                    type="button"
                     key={c}
+                    aria-label={`Usar color ${c}`}
+                    aria-pressed={form.color === c}
                     onClick={() => setForm((f) => ({ ...f, color: c }))}
                     className="w-7 h-7 rounded-full transition-all"
                     style={{

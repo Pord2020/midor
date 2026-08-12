@@ -6,12 +6,9 @@ import {
   previewImportCost,
   requestCancel,
   runOfficialImport,
-  importFromManualFile,
+  importFromManualPayload,
 } from '@/lib/x/import'
 import { getConnectionStatus } from '@/lib/x/oauth'
-import path from 'path'
-import fs from 'fs'
-import os from 'os'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -55,15 +52,9 @@ export async function POST(req: NextRequest) {
       if (!raw?.trim()) {
         return NextResponse.json({ error: 'payload JSON requerido' }, { status: 400 })
       }
-      // File upload from UI is already an explicit user action — confirm default true for payload body
-      const tmp = path.join(os.tmpdir(), `midor-x-manual-${Date.now()}.json`)
-      fs.writeFileSync(tmp, raw, { mode: 0o600 })
-      try {
-        const job = await importFromManualFile(tmp)
-        return NextResponse.json({ job })
-      } finally {
-        try { fs.unlinkSync(tmp) } catch { /* */ }
-      }
+      // File selection in the UI is explicit; parse in memory so no predictable temp path exists.
+      const job = await importFromManualPayload(raw)
+      return NextResponse.json({ job })
     }
 
     if (body.action === 'start') {
@@ -90,9 +81,11 @@ export async function POST(req: NextRequest) {
 
       const kind = days >= 60 ? 'backfill_60d' : 'window_7d'
       const job = await createSyncJob(kind, days)
-      // Run async-ish: await for local reliability
-      const done = await runOfficialImport(job.id)
-      return NextResponse.json({ job: done })
+      // Desktop uses one persistent local Node process. Return immediately so the UI can poll/cancel.
+      void runOfficialImport(job.id).catch(() => {
+        // runOfficialImport persists its error state for polling.
+      })
+      return NextResponse.json({ job, accepted: true }, { status: 202 })
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })

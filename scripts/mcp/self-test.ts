@@ -6,7 +6,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import Database from 'better-sqlite3'
-import { safeVaultRead } from '../../lib/mcp/server'
+import { safeVaultRead } from '../../lib/mcp/safe-path'
 
 function assert(cond: unknown, msg: string) {
   if (!cond) throw new Error(msg)

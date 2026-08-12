@@ -8,18 +8,17 @@ import { z } from 'zod'
 import Database from 'better-sqlite3'
 import fs from 'fs'
 import path from 'path'
-import { fileURLToPath } from 'url'
-
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
+import { safeVaultRead, MCP_MAX_BODY } from './safe-path'
 
 const MAX_ROWS = 30
-const MAX_BODY = 24_000
+const MAX_BODY = MCP_MAX_BODY
 
 function resolveDbPath(): string {
   if (process.env.MIDOR_DB_PATH) return path.resolve(process.env.MIDOR_DB_PATH)
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL.replace(/^file:/, '')
-  return path.resolve(__dirname, '../../prisma/dev.db')
+  if (process.env.DATABASE_URL) {
+    return path.resolve(process.env.DATABASE_URL.replace(/^file:/, ''))
+  }
+  throw new Error('Configura MIDOR_DB_PATH; MCP no usa una base del checkout por defecto')
 }
 
 function resolveVaultPath(): string | null {
@@ -31,34 +30,22 @@ function resolveVaultPath(): string | null {
 function openDb(): Database.Database {
   const dbPath = resolveDbPath()
   if (!fs.existsSync(dbPath)) {
-    throw new Error(`Base Midor no encontrada: ${dbPath}`)
+    throw new Error('Base Midor no encontrada; revisa MIDOR_DB_PATH')
   }
   return new Database(dbPath, { readonly: true, fileMustExist: true })
 }
 
-/** Safe path under vault root — no traversal. */
-export function safeVaultRead(vaultRoot: string, relPath: string): {
-  ok: true
-  abs: string
-  content: string
-} | { ok: false; error: string } {
-  if (!relPath || relPath.includes('\0')) return { ok: false, error: 'Ruta inválida' }
-  const root = path.resolve(vaultRoot)
-  const abs = path.resolve(root, relPath)
-  const rel = path.relative(root, abs)
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    return { ok: false, error: 'Path traversal denegado' }
-  }
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-    return { ok: false, error: 'Archivo no encontrado' }
-  }
-  const st = fs.statSync(abs)
-  if (st.size > 2_000_000) return { ok: false, error: 'Archivo demasiado grande' }
-  return { ok: true, abs, content: fs.readFileSync(abs, 'utf8').slice(0, MAX_BODY) }
+function textResult(text: string) {
+  return { content: [{ type: 'text' as const, text: text.slice(0, MAX_BODY) }] }
 }
 
-function textResult(text: string) {
-  return { content: [{ type: 'text' as const, text }] }
+function publicVaultPath(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return '—'
+  const raw = value.trim()
+  if (path.isAbsolute(raw) || /^[a-zA-Z]:[\\/]/.test(raw)) return '[ruta absoluta omitida]'
+  const normalized = raw.replace(/\\/g, '/')
+  if (normalized === '..' || normalized.startsWith('../')) return '[ruta fuera del vault omitida]'
+  return normalized
 }
 
 function tableExists(db: Database.Database, name: string): boolean {
@@ -71,7 +58,7 @@ function tableExists(db: Database.Database, name: string): boolean {
 export function createMidorServer() {
   const server = new McpServer({
     name: 'midor',
-    version: '1.0.0',
+    version: '1.1.0',
   })
 
   let db: Database.Database | null = null
@@ -108,7 +95,7 @@ export function createMidorServer() {
         `- Nodos indexados: ${total}`,
         `- Rutas de aprendizaje ready: ${paths}`,
         `- Ediciones Semanario: ${weeklies}`,
-        `- Vault: ${resolveVaultPath() ?? '(MIDOR_VAULT_PATH no configurado)'}`,
+        `- Vault: ${resolveVaultPath() ? 'configurado' : 'no configurado'}`,
         ``,
         `## Tipos`,
         ...byType.map((t) => `- ${t.sourceType}: ${t.n}`),
@@ -220,7 +207,7 @@ export function createMidorServer() {
       const body = rows
         .map(
           (r) =>
-            `### ${r.title ?? r.id}\n- id: ${r.id}\n- tipo: ${r.sourceType}\n- área: ${r.area ?? '—'}\n- vault: ${r.vaultPath ?? '—'}\n- ${r.text.slice(0, 280)}`,
+            `### ${r.title ?? r.id}\n- id: ${r.id}\n- tipo: ${r.sourceType}\n- área: ${r.area ?? '—'}\n- vault: ${publicVaultPath(r.vaultPath)}\n- ${r.text.slice(0, 280)}`,
         )
         .join('\n\n')
       return textResult(`Encontrados ${rows.length}:\n\n${body}`)
@@ -275,9 +262,9 @@ export function createMidorServer() {
       const text = [
         `# ${row.title ?? row.sourceId}`,
         `- id: ${row.id}`,
-        `- sourceId: ${row.sourceId}`,
+        `- sourceId: ${publicVaultPath(row.sourceId)}`,
         `- tipo: ${row.sourceType} · área: ${row.area ?? '—'}`,
-        `- vaultPath: ${row.vaultPath ?? '—'}`,
+        `- vaultPath: ${publicVaultPath(row.vaultPath)}`,
         `- url: ${sourceUrl ?? '—'}`,
         `- autor: ${row.authorName ?? row.authorHandle ?? '—'}`,
         ``,
@@ -363,7 +350,7 @@ export function createMidorServer() {
       ).get(id) as Record<string, unknown> | undefined
       if (!pathRow) return textResult('Ruta no encontrada')
       const steps = d.prepare(
-        `SELECT s.order, s.title, s.phase, s.reason, s.evidenceSource, s.bookmarkId, b.vaultPath
+        `SELECT s."order" AS stepOrder, s.title, s.phase, s.reason, s.evidenceSource, s.bookmarkId, b.vaultPath
          FROM LearningPathStep s LEFT JOIN Bookmark b ON b.id = s.bookmarkId
          WHERE s.pathId = ? ORDER BY s."order" ASC`,
       ).all(id) as Array<Record<string, unknown>>
@@ -379,7 +366,7 @@ export function createMidorServer() {
         `## Pasos`,
         ...steps.map(
           (s) =>
-            `${s.order}. [${s.phase}] ${s.title}\n   razón: ${s.reason ?? '—'}\n   evidencia: ${s.evidenceSource ?? '—'}\n   vault: ${s.vaultPath ?? '—'}`,
+            `${s.stepOrder}. [${s.phase}] ${s.title}\n   razón: ${s.reason ?? '—'}\n   evidencia: ${s.evidenceSource ?? '—'}\n   vault: ${publicVaultPath(s.vaultPath)}`,
         ),
       ]
       return textResult(lines.join('\n'))
@@ -570,6 +557,9 @@ export function createMidorServer() {
         const { explainRecommendationProvenance, getTaxonomyStatus, explainFoundation } =
           await import('../os-taxonomy/adapter')
         const st = getTaxonomyStatus()
+        const publicStatus = st.available
+          ? st
+          : { available: false, error: 'Dataset OS Taxonomy no disponible' }
         const lines = [
           '# Taxonomy provenance',
           explainRecommendationProvenance({
@@ -577,7 +567,7 @@ export function createMidorServer() {
             layer,
             checksum: st.available ? String(st.datasetVersion ?? '') : undefined,
           }),
-          `status: ${JSON.stringify(st)}`,
+          `status: ${JSON.stringify(publicStatus)}`,
         ]
         if (oaId && st.available) {
           const exp = await explainFoundation(oaId)
@@ -585,9 +575,8 @@ export function createMidorServer() {
         }
         return textResult(lines.join('\n'))
       } catch (e) {
-        return textResult(
-          `Taxonomy no disponible: ${e instanceof Error ? e.message : String(e)}`,
-        )
+        void e
+        return textResult('Taxonomy no disponible; revisa MIDOR_OS_TAXONOMY_PATH localmente.')
       }
     },
   )

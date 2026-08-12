@@ -1,12 +1,13 @@
 /**
  * High-value Playwright smoke for Learning Center + Semanario.
- * Requires dev server (see playwright.config). Does not use real X OAuth.
- * Axe: skip if @axe-core/playwright not installed — structural a11y checks still run.
+ * Requires ephemeral server (see playwright.config isolation). Does not use real X OAuth.
+ * Axe: dependencia obligatoria — ver también tests/qa/a11y.spec.ts
  */
 import { test, expect } from '@playwright/test'
+import { expectNoCriticalAxeViolations } from './qa/helpers'
 
 test.describe('Wave2 learn + digest smoke', () => {
-  test.use({ viewport: { width: 1280, height: 800 } })
+  test.use({ viewport: { width: 1280, height: 720 } })
 
   test('learn hub loads with main landmarks', async ({ page }) => {
     await page.goto('/learn')
@@ -46,29 +47,14 @@ test.describe('Wave2 learn + digest smoke', () => {
   })
 })
 
-test.describe('Wave2 a11y axe (optional)', () => {
-  test('axe critical/serious on /learn if package present', async ({ page }) => {
+test.describe('Wave2 a11y axe (required)', () => {
+  test('axe critical/serious on /learn', async ({ page }) => {
     await page.goto('/learn')
     await expect(page.getByRole('heading', { name: /Centro de Aprendizaje/i })).toBeVisible({
       timeout: 30_000,
     })
-    try {
-      // Dynamic optional dependency — not required for CI of unit suite
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { injectAxe, getViolations } = require('@axe-core/playwright')
-      await injectAxe(page)
-      const violations = await getViolations(page, null, {
-        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] },
-      })
-      const bad = violations.filter(
-        (v: { impact?: string }) => v.impact === 'critical' || v.impact === 'serious',
-      )
-      expect(bad, JSON.stringify(bad, null, 2)).toEqual([])
-    } catch {
-      test.info().annotations.push({
-        type: 'note',
-        description: '@axe-core/playwright no instalado — axe omitido; checks estructurales pasaron',
-      })
-    }
+    await expectNoCriticalAxeViolations(page, {
+      exclude: ['canvas', '[aria-hidden="true"]'],
+    })
   })
 })

@@ -167,7 +167,7 @@ export default async function DashboardPage() {
                 Sincronizar vault
               </Link>
               <Link href="/settings" className="apple-btn apple-btn-secondary">
-                Configurar xAI / Grok
+                Configurar proveedor de IA
               </Link>
             </div>
             <ol className="mt-10 text-left midor-body text-[13px] text-[var(--apple-label-tertiary)] space-y-2 max-w-xs mx-auto">
@@ -252,7 +252,7 @@ export default async function DashboardPage() {
                   Preguntar
                 </h2>
                 <p className="midor-body text-[15px] mt-2 leading-relaxed">
-                  Consulta tu vault con Grok y citas a nodos reales
+                  Consulta tu vault con el proveedor de IA activo y citas a nodos reales
                 </p>
               </Link>
             </ScrollReveal>

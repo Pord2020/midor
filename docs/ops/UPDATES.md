@@ -66,7 +66,7 @@ git tag v0.2.0
 git push origin main --tags
 ```
 
-El workflow `.github/workflows/release-desktop.yml` buildea y publica el Release  
+El workflow `.github/workflows/release-desktop.yml` buildea y publica el Release
 (necesitás secrets de GitHub: `TAURI_SIGNING_PRIVATE_KEY`).
 
 ---
@@ -88,7 +88,7 @@ Su vault, API key y `midor.db` **no se borran** (viven en Application Support).
 
 ```bash
 cd studio
-npm run desktop:gift   # usa XAI_API_KEY de .env.local y arma dist/*.dmg
+MIDOR_BUNDLE_XAI_KEY='…' npm run desktop:gift   # opt-in explícito; arma dist/*.dmg
 ```
 
 1. Le pasás el **.dmg** de `studio/dist/` (AirDrop / Drive).

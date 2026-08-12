@@ -67,7 +67,7 @@ export default function CollectionPage({ params }: { params: Promise<{ id: strin
   if (!collection) {
     return (
       <div className="p-8 text-center">
-        <p className="text-zinc-500">Colección no encontrada.</p>
+        <h1 className="text-xl font-semibold text-zinc-300">Colección no encontrada</h1>
         <Link href="/collections" className="text-indigo-400 hover:underline text-sm mt-2 inline-block">Volver a colecciones</Link>
       </div>
     )

@@ -46,7 +46,7 @@ function TrendIcon({ trend }: { trend: string }) {
       </span>
     )
   if (trend === 'up') return <ArrowUp size={11} className="text-emerald-400" />
-  if (trend === 'down') return <ArrowDown size={11} className="text-zinc-600" />
+  if (trend === 'down') return <ArrowDown size={11} className="text-zinc-400" />
   return <Minus size={11} className="text-zinc-700" />
 }
 
@@ -137,7 +137,7 @@ export default function TrendingPage() {
             <h2 className="text-sm font-semibold text-zinc-300 mb-3">
               Temas de los que se habla (dominios)
             </h2>
-            <p className="text-[11px] text-zinc-600 mb-2">
+            <p className="text-xs text-zinc-400 mb-2">
               Click → estudiar en Feed · Explorar nodos del dominio
             </p>
             <div className="space-y-2">

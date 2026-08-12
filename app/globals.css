@@ -13,13 +13,14 @@
   --apple-bg-secondary: #2c2c2e;
   --apple-bg-tertiary: #3a3a3c;
   --apple-label: #f5f5f7;
-  --apple-label-secondary: rgba(235, 235, 245, 0.6);
-  --apple-label-tertiary: rgba(235, 235, 245, 0.3);
+  /* WCAG AA ≥4.5:1 sobre #000 — secondary/tertiary solid (no alpha frágil) */
+  --apple-label-secondary: #c7c7cc;
+  --apple-label-tertiary: #a1a1a6;
   --apple-separator: rgba(84, 84, 88, 0.65);
   --apple-fill: rgba(120, 120, 128, 0.36);
   --apple-fill-secondary: rgba(120, 120, 128, 0.32);
-  --apple-blue: #0a84ff;
-  --apple-blue-soft: rgba(10, 132, 255, 0.18);
+  --apple-blue: #409cff;
+  --apple-blue-soft: rgba(64, 156, 255, 0.22);
   --apple-green: #30d158;
   --apple-orange: #ff9f0a;
   --apple-red: #ff453a;
@@ -40,7 +41,7 @@
   --midor-radar-strong: #ff9f0a;
   --midor-surface: rgba(44, 44, 46, 0.72);
   --midor-border: rgba(255, 255, 255, 0.1);
-  --midor-muted: rgba(235, 235, 245, 0.55);
+  --midor-muted: #c7c7cc;
 
   /* Domain palette */
   --midor-domain-0: #5e5ce6;
@@ -130,16 +131,17 @@ html.light {
   --apple-bg-secondary: #f5f5f7;
   --apple-bg-tertiary: #e8e8ed;
   --apple-label: #1d1d1f;
-  --apple-label-secondary: rgba(60, 60, 67, 0.6);
-  --apple-label-tertiary: rgba(60, 60, 67, 0.3);
+  /* WCAG AA ≥4.5:1 sobre #f5f5f7 / blanco */
+  --apple-label-secondary: #3a3a3c;
+  --apple-label-tertiary: #636366;
   --apple-separator: rgba(60, 60, 67, 0.18);
   --apple-fill: rgba(120, 120, 128, 0.16);
   --apple-fill-secondary: rgba(120, 120, 128, 0.12);
-  --apple-blue: #007aff;
-  --apple-blue-soft: rgba(0, 122, 255, 0.12);
+  --apple-blue: #0066d6;
+  --apple-blue-soft: rgba(0, 102, 214, 0.14);
   --midor-surface: rgba(255, 255, 255, 0.72);
   --midor-border: rgba(0, 0, 0, 0.08);
-  --midor-muted: rgba(60, 60, 67, 0.55);
+  --midor-muted: #3a3a3c;
   --midor-capture: #007aff;
   --midor-capture-strong: #0071e3;
   --midor-study: #34c759;
@@ -181,7 +183,6 @@ html.light {
   --capsule-bg: rgba(255, 255, 255, 0.7);
   --capsule-pill-active: rgba(0, 0, 0, 0.08);
   --section-alt: #f5f5f7;
-  --apple-label-secondary: #86868b;
 }
 
 * {
@@ -364,8 +365,12 @@ button.glass-card:active {
 
 .apple-btn-primary {
   background: var(--apple-blue);
-  color: #fff;
+  color: #000;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(255, 255, 255, 0.12) inset;
+}
+
+html.light .apple-btn-primary {
+  color: #fff;
 }
 
 .apple-btn-primary:hover {
@@ -385,7 +390,7 @@ button.glass-card:active {
 }
 .apple-btn-ask {
   background: var(--apple-purple);
-  color: #fff;
+  color: #000;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 .apple-btn-ask:hover {
@@ -638,8 +643,13 @@ button.glass-card:active {
 }
 
 .midor-nav-link--active {
+  /* blue AA sobre fondo oscuro; light mode usa --apple-blue más oscuro */
   color: var(--apple-blue);
   font-weight: 590;
+}
+
+html.light .midor-nav-link--active {
+  color: #0055b3;
 }
 
 .midor-nav-icon,
@@ -850,12 +860,11 @@ html.light .apple-capsule-pill-bg {
 /* ── Scroll reveals ───────────────────────────────────────────────────────── */
 
 .apple-reveal {
-  opacity: 0;
+  opacity: 1;
   transform: translateY(24px);
   transition:
-    opacity 800ms cubic-bezier(0.16, 1, 0.3, 1),
     transform 800ms cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
+  will-change: transform;
 }
 
 .apple-reveal--in {
