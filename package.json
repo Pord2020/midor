@@ -3,6 +3,10 @@
   "version": "0.1.8",
   "description": "Midor Studio — web UI for the Second Brain (Obsidian): Ask, Feed, Paths, Universe 3D",
   "private": true,
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
   "portless": "midor",
   "scripts": {
     "dev": "next dev -p 3456",
