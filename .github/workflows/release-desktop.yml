@@ -1,4 +1,10 @@
-# Build + publish Midor desktop on version tags (v0.2.0, …)
+# Build + publish Midor desktop on version tags (v0.1.8, v0.2.0, …)
+#
+# Quality gate (conceptual — enforced below):
+#   1. Tag/version files must match and tag must point to the origin/main tip
+#   2. Both macOS architectures must produce artifacts (fail if incomplete)
+#   3. latest.json requires BOTH darwin-x86_64 and darwin-aarch64
+#   4. fail_on_unmatched_files: true so missing globs do not silently ship
 #
 # Secrets (GitHub repo → Settings → Secrets):
 #   TAURI_SIGNING_PRIVATE_KEY  — contents of ~/.tauri/midor.key
@@ -6,7 +12,9 @@
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 #
 # Usage (from this repo root = studio/):
-#   git tag v0.2.0 && git push origin v0.2.0
+#   git tag v0.1.8 && git push origin v0.1.8
+#
+# This workflow is the ONLY path that publishes. PR CI never publishes.
 
 name: Release Desktop
 
@@ -19,22 +27,87 @@ permissions:
   contents: write
 
 jobs:
+  preflight:
+    name: Tag on main + version gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require tag commit is origin/main tip
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          TAG_SHA=$(git rev-list -n 1 "$GITHUB_REF_NAME")
+          MAIN_SHA=$(git rev-parse origin/main)
+          if [ "$TAG_SHA" = "$MAIN_SHA" ]; then
+            echo "OK: tag is origin/main tip ($MAIN_SHA)"
+          else
+            echo "ERROR: tag $GITHUB_REF_NAME ($TAG_SHA) is not origin/main tip ($MAIN_SHA)"
+            echo "Release tags must be cut from the current main tip after merge."
+            exit 1
+          fi
+
+      - name: Version metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "ERROR: release tag must be vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          }
+          python3 - "$VERSION" <<'PY'
+          import json, pathlib, re, sys, tomllib
+
+          expected = sys.argv[1]
+          package = json.loads(pathlib.Path("package.json").read_text())["version"]
+          lock = json.loads(pathlib.Path("package-lock.json").read_text())["version"]
+          tauri = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text())["version"]
+          cargo_text = pathlib.Path("src-tauri/Cargo.toml").read_text()
+          cargo_match = re.search(r'^version\s*=\s*"([^"]+)"', cargo_text, re.MULTILINE)
+          cargo_lock = tomllib.loads(pathlib.Path("src-tauri/Cargo.lock").read_text())
+          midor_lock = next(
+              (pkg["version"] for pkg in cargo_lock["package"] if pkg["name"] == "midor"),
+              None,
+          )
+          versions = {
+              "package.json": package,
+              "package-lock.json": lock,
+              "tauri.conf.json": tauri,
+              "Cargo.toml": cargo_match.group(1) if cargo_match else None,
+              "Cargo.lock": midor_lock,
+          }
+          mismatches = {name: value for name, value in versions.items() if value != expected}
+          if mismatches:
+              raise SystemExit(f"version mismatch: tag={expected} files={mismatches}")
+          print(f"version gate OK: {expected} across {', '.join(versions)}")
+          PY
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Releasing version $VERSION"
+
   release-macos:
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-13
+          - os: macos-15-intel
             arch: x86_64
           - os: macos-14
             arch: aarch64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install Rust
@@ -48,7 +121,49 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           MIDOR_DESKTOP: '1'
+          MIDOR_SKIP_GIFT_SEED: '1'
+          SOURCE_SHA: ${{ github.sha }}
         run: npm run tauri:build
+
+      - name: Assert SOURCE_SHA + no dev.db in server bundle
+        run: |
+          set -euo pipefail
+          SERVER="src-tauri/resources/server"
+          test -f "$SERVER/SOURCE_SHA" || test -f "src-tauri/resources/SOURCE_SHA"
+          test ! -f "$SERVER/prisma/dev.db"
+          test -f "$SERVER/prisma/empty.db"
+
+      - name: Assert arch artifacts exist
+        run: |
+          set -euo pipefail
+          DMG_COUNT=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' 2>/dev/null | wc -l | tr -d ' ')
+          TAR_COUNT=$(find src-tauri/target/release/bundle/macos -name '*.app.tar.gz' ! -name '*.sig' 2>/dev/null | wc -l | tr -d ' ')
+          SIG_COUNT=$(find src-tauri/target/release/bundle/macos -name '*.app.tar.gz.sig' 2>/dev/null | wc -l | tr -d ' ')
+          echo "dmg=$DMG_COUNT tar=$TAR_COUNT sig=$SIG_COUNT arch=${{ matrix.arch }}"
+          if [ "$DMG_COUNT" -ne 1 ] || [ "$TAR_COUNT" -ne 1 ] || [ "$SIG_COUNT" -ne 1 ]; then
+            echo "ERROR: incomplete artifacts for arch ${{ matrix.arch }}"
+            find src-tauri/target/release/bundle -type f | head -100 || true
+            exit 1
+          fi
+
+      - name: Give release assets architecture-qualified names
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          DMG_DIR="src-tauri/target/release/bundle/dmg"
+          MAC_DIR="src-tauri/target/release/bundle/macos"
+          DMG=$(find "$DMG_DIR" -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          TAR=$(find "$MAC_DIR" -maxdepth 1 -type f -name '*.app.tar.gz' -print -quit)
+          SIG="${TAR}.sig"
+          test -n "$DMG" && test -n "$TAR" && test -f "$SIG"
+          DMG_OUT="$DMG_DIR/Midor_${VERSION}_${ARCH}.dmg"
+          TAR_OUT="$MAC_DIR/Midor_${VERSION}_${ARCH}.app.tar.gz"
+          SIG_OUT="${TAR_OUT}.sig"
+          [ "$DMG" = "$DMG_OUT" ] || mv "$DMG" "$DMG_OUT"
+          [ "$TAR" = "$TAR_OUT" ] || mv "$TAR" "$TAR_OUT"
+          [ "$SIG" = "$SIG_OUT" ] || mv "$SIG" "$SIG_OUT"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -58,10 +173,12 @@ jobs:
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/macos/*.app.tar.gz
             src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
+          if-no-files-found: error
 
   publish:
-    needs: release-macos
+    needs: [preflight, release-macos]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -69,37 +186,56 @@ jobs:
         with:
           path: artifacts
 
-      - name: Assemble latest.json
+      - name: Require both architectures present
+        run: |
+          set -euo pipefail
+          test -d artifacts/midor-macos-x86_64
+          test -d artifacts/midor-macos-aarch64
+          echo "Both arch artifact folders present"
+
+      - name: Assemble latest.json (both platforms required)
         run: |
           set -e
-          VERSION="${GITHUB_REF_NAME#v}"
           python3 <<'PY'
-          import json, os, pathlib, datetime
+          import json, os, pathlib, datetime, sys
           version = os.environ["GITHUB_REF_NAME"].lstrip("v")
           repo = os.environ["GITHUB_REPOSITORY"]
           base = f"https://github.com/{repo}/releases/download/v{version}"
           root = pathlib.Path("artifacts")
+          required = ["darwin-x86_64", "darwin-aarch64"]
           platforms = {}
           for arch, folder in [("x86_64", "midor-macos-x86_64"), ("aarch64", "midor-macos-aarch64")]:
               d = root / folder
               if not d.exists():
-                  continue
+                  print(f"ERROR: missing artifact folder {folder}", file=sys.stderr)
+                  sys.exit(1)
               tars = [t for t in d.rglob("*.app.tar.gz") if not str(t).endswith(".sig")]
-              if not tars:
-                  continue
+              if len(tars) != 1:
+                  print(f"ERROR: expected one .app.tar.gz in {folder}, got {len(tars)}", file=sys.stderr)
+                  sys.exit(1)
               tar = tars[0]
               sigp = pathlib.Path(str(tar) + ".sig")
               if not sigp.exists():
                   sigs = list(d.rglob("*.app.tar.gz.sig"))
                   sigp = sigs[0] if sigs else None
               if not sigp or not sigp.exists():
-                  raise SystemExit(f"missing sig for {tar}")
+                  print(f"ERROR: missing sig for {tar}", file=sys.stderr)
+                  sys.exit(1)
               platforms[f"darwin-{arch}"] = {
                   "signature": sigp.read_text().strip(),
                   "url": f"{base}/{tar.name}",
               }
-          if not platforms:
-              raise SystemExit("no platforms found in artifacts")
+          missing = [p for p in required if p not in platforms]
+          if missing:
+              print(f"ERROR: latest.json missing platforms: {missing}", file=sys.stderr)
+              sys.exit(1)
+          if len(platforms) < 2:
+              print("ERROR: incomplete platforms in latest.json", file=sys.stderr)
+              sys.exit(1)
+          urls = [entry["url"] for entry in platforms.values()]
+          if len(set(urls)) != len(urls):
+              print(f"ERROR: architecture assets collide: {urls}", file=sys.stderr)
+              sys.exit(1)
           manifest = {
               "version": version,
               "notes": f"Midor Studio v{version}",
@@ -113,10 +249,13 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: Midor ${{ github.ref_name }}
+          body_path: docs/releases/${{ needs.preflight.outputs.version }}.md
           files: |
             artifacts/**/*.dmg
             artifacts/**/*.app.tar.gz
             artifacts/**/*.app.tar.gz.sig
             latest.json
-          generate_release_notes: true
-          fail_on_unmatched_files: false
+          generate_release_notes: false
+          # Do not hide incomplete uploads — fail the job if globs miss
+          fail_on_unmatched_files: true

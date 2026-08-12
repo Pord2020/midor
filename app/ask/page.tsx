@@ -617,8 +617,10 @@ function AskPageInner() {
               }}
             />
             <button
+              type="button"
               onClick={() => void ask(input)}
               disabled={!input.trim() || loading || streaming}
+              aria-label={loading || streaming ? 'Enviando pregunta' : 'Enviar pregunta'}
               className="apple-btn apple-btn-ask shrink-0 !p-3 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {loading || streaming ? (
@@ -628,7 +630,7 @@ function AskPageInner() {
               )}
             </button>
           </div>
-          <p className="text-[10px] text-zinc-600 mt-2 text-center">
+          <p className="text-[10px] text-zinc-400 mt-2 text-center">
             Basado en nodos indexados del vault — no en conocimiento general del modelo
           </p>
         </div>

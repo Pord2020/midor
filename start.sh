@@ -51,9 +51,9 @@ echo ""
 
 # ── 4. Check auth ─────────────────────────────────────────────────────────────
 if command -v claude &>/dev/null; then
-  echo -e "  ${GREEN}✓${NC} Claude CLI detected — AI features will use your subscription automatically"
+  echo -e "  ${YELLOW}i${NC} Claude CLI detected. The optional local bridge is experimental and disabled by default."
 else
-  echo -e "  ${YELLOW}i${NC} Claude CLI not found. Add your API key in Settings after opening the app."
+  echo -e "  ${YELLOW}i${NC} Add your provider API key in Settings after opening the app."
 fi
 echo ""
 

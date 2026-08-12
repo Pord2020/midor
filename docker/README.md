@@ -39,29 +39,12 @@ The `docker/.env` file is loaded automatically by Compose and is gitignored — 
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | Yes | SQLite path inside the container. Keep as `file:/data/dev.db` |
-| `ANTHROPIC_CLI_KEY` | No* | Claude CLI OAuth token — use if you have a Claude subscription (see below) |
 | `ANTHROPIC_API_KEY` | No* | Regular Anthropic API key — get one at console.anthropic.com |
 | `ANTHROPIC_BASE_URL` | No | Override to point at a local proxy |
 
-*AI features won't work without at least one of `ANTHROPIC_CLI_KEY` or `ANTHROPIC_API_KEY`.
+*AI features won't work without an API key for the selected provider.
 
-**Which key should I use?**
-
-- If you have a Claude subscription (Max, Pro, etc.) and use the CLI locally, use `ANTHROPIC_CLI_KEY` — it's free under your subscription.
-- If you have a pay-as-you-go Anthropic API key (`sk-ant-api03-...`), use `ANTHROPIC_API_KEY`.
-
-> **Note on Claude CLI auth:** Locally, the app reads your OAuth token from the macOS keychain automatically. This doesn't work inside Docker (Linux container, no keychain access). `ANTHROPIC_CLI_KEY` bridges this gap — it's the same OAuth token, but passed via env var so Docker can use it.
-
-**Getting your CLI OAuth token:**
-
-```bash
-security find-generic-password -s "Claude Code-credentials" -w \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['claudeAiOauth']['accessToken'])"
-```
-
-Paste the output as the value of `ANTHROPIC_CLI_KEY` in `docker/.env`.
-
-> **Token expiry:** CLI OAuth tokens expire (typically after a few hours). When you see 401 errors, re-run the command above to get a fresh token and update `docker/.env`, then `docker compose up` (no rebuild needed).
+Use a pay-as-you-go Anthropic API key (`sk-ant-api03-...`) for Claude. Midor does not extract or reuse Claude subscription/CLI OAuth credentials. Claude subscriptions and API billing are separate products.
 
 ---
 

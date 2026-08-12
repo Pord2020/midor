@@ -1,102 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
-import { resolveAnthropicClient, getCliAuthStatus } from '@/lib/claude-cli-auth'
-import { resolveOpenAIClient } from '@/lib/openai-auth'
-import { getOpenAIModel } from '@/lib/settings'
+import {
+  defaultProviderModel,
+  providerApiKeySetting,
+  providerModelSetting,
+  type ConfiguredAIProvider,
+} from '@/lib/provider-config'
+import { PROVIDER_ERROR_COPY, verifyProviderCandidate } from '@/lib/provider-verification'
+
+const PROVIDERS = new Set<ConfiguredAIProvider>(['anthropic', 'openai', 'xai', 'gemini'])
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  let body: { provider?: string } = {}
+  let body: { provider?: string; candidateKey?: string } = {}
   try {
     const text = await request.text()
-    if (text.trim()) body = JSON.parse(text)
+    if (text.trim()) body = JSON.parse(text) as { provider?: string; candidateKey?: string }
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 
-  const provider = body.provider ?? 'anthropic'
-
-  if (provider === 'anthropic') {
-    const setting = await prisma.setting.findUnique({ where: { key: 'anthropicApiKey' } })
-    const dbKey = setting?.value?.trim()
-
-    let client
-    try {
-      client = resolveAnthropicClient({ dbKey })
-    } catch {
-      const cliStatus = getCliAuthStatus()
-      if (cliStatus.available && cliStatus.expired) {
-        return NextResponse.json({ working: false, error: 'Claude CLI session expired — run `claude` to refresh' })
-      }
-      return NextResponse.json({ working: false, error: 'No API key found. Add one in Settings or log in with Claude CLI.' })
-    }
-
-    try {
-      await client.messages.create({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 5,
-        messages: [{ role: 'user', content: 'hi' }],
-      })
-      return NextResponse.json({ working: true })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      const friendly = msg.includes('401') || msg.includes('invalid_api_key')
-        ? 'Invalid API key'
-        : msg.includes('403')
-        ? 'Key does not have permission'
-        : msg.slice(0, 120)
-      return NextResponse.json({ working: false, error: friendly })
-    }
+  if (!body.provider || !PROVIDERS.has(body.provider as ConfiguredAIProvider)) {
+    return NextResponse.json({ error: 'Unknown provider' }, { status: 400 })
   }
-
-  if (provider === 'openai') {
-    const setting = await prisma.setting.findUnique({ where: { key: 'openaiApiKey' } })
-    const dbKey = setting?.value?.trim()
-
-    let client
-    try {
-      client = resolveOpenAIClient({ dbKey })
-    } catch {
-      return NextResponse.json({ working: false, error: 'No OpenAI API key found. Add one in Settings or set up Codex CLI.' })
-    }
-
-    try {
-      await client.chat.completions.create({
-        model: await getOpenAIModel(),
-        max_tokens: 5,
-        messages: [{ role: 'user', content: 'hi' }],
-      })
-      return NextResponse.json({ working: true })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      const friendly = msg.includes('401') || msg.includes('invalid_api_key')
-        ? 'Invalid API key'
-        : msg.includes('403')
-        ? 'Key does not have permission'
-        : msg.slice(0, 120)
-      return NextResponse.json({ working: false, error: friendly })
-    }
+  const provider = body.provider as ConfiguredAIProvider
+  const [keyRow, modelRow] = await Promise.all([
+    prisma.setting.findUnique({ where: { key: providerApiKeySetting(provider) } }),
+    prisma.setting.findUnique({ where: { key: providerModelSetting(provider) } }),
+  ])
+  const candidateKey = typeof body.candidateKey === 'string' ? body.candidateKey.trim() : ''
+  if (candidateKey && (candidateKey.length < 8 || candidateKey.length > 2_048)) {
+    return NextResponse.json({ working: false, error: 'La API key no tiene un formato válido.', code: 'invalid_key' })
   }
+  const key = candidateKey || keyRow?.value?.trim()
+  if (!key) return NextResponse.json({ working: false, error: 'Guarda una API key antes de probarla.', code: 'invalid_key' })
 
-  if (provider === 'xai') {
-    const { resolveXAIClient, DEFAULT_XAI_MODEL } = await import('@/lib/xai-auth')
-    const setting = await prisma.setting.findUnique({ where: { key: 'xaiApiKey' } })
-    const modelRow = await prisma.setting.findUnique({ where: { key: 'xaiModel' } })
-    try {
-      const client = resolveXAIClient({ dbKey: setting?.value?.trim() })
-      await client.chat.completions.create({
-        model: modelRow?.value ?? DEFAULT_XAI_MODEL,
-        max_tokens: 5,
-        messages: [{ role: 'user', content: 'hi' }],
-      })
-      return NextResponse.json({ working: true })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      const friendly = msg.includes('401') || msg.includes('invalid')
-        ? 'Invalid xAI API key'
-        : msg.slice(0, 120)
-      return NextResponse.json({ working: false, error: friendly })
-    }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 20_000)
+  try {
+    const result = await verifyProviderCandidate({
+      provider,
+      key,
+      model: modelRow?.value?.trim() || defaultProviderModel(provider),
+      signal: controller.signal,
+    })
+    return result.ok
+      ? NextResponse.json({ working: true })
+      : NextResponse.json({ working: false, error: PROVIDER_ERROR_COPY[result.code], code: result.code })
+  } finally {
+    clearTimeout(timer)
   }
-
-  return NextResponse.json({ error: 'Unknown provider' }, { status: 400 })
 }

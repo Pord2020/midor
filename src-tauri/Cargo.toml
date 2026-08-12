@@ -1,6 +1,6 @@
 [package]
 name = "midor"
-version = "0.1.7"
+version = "0.1.8"
 description = "Midor Studio — Second Brain desktop (Tauri)"
 authors = ["Midor"]
 license = "MIT"

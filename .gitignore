@@ -12,8 +12,13 @@
 
 # testing
 /coverage
+/reports/mutation
+/.stryker-tmp
 /test-results/
 /playwright-report/
+/blob-report/
+/.tmp/
+.tmp/
 
 # next.js
 /.next/
@@ -93,6 +98,8 @@ src-tauri/gen/
 # Servidor empaquetado (se regenera con npm run build:desktop)
 src-tauri/resources/server/**
 !src-tauri/resources/server/.gitkeep
+src-tauri/resources/MIDOR_DESKTOP.txt
+src-tauri/resources/SOURCE_SHA
 # Node sidecar (se descarga con npm run desktop:fetch-node / build:desktop)
 src-tauri/binaries/node-*
 src-tauri/binaries/*.tar.gz

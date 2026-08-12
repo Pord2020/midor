@@ -12,7 +12,7 @@ import {
   stripYaml,
 } from './parse-note'
 
-describe('stripYaml / gray-matter', () => {
+describe('stripYaml / js-yaml frontmatter', () => {
   it('parses YAML frontmatter with lists', () => {
     const raw = `---
 title: "Context bloat"

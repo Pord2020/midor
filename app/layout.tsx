@@ -6,6 +6,8 @@ import SWRegister from '@/components/sw-register'
 import PageEnter from '@/components/page-enter'
 import ExternalLinkInterceptor from '@/components/external-link-interceptor'
 import { UpdateBanner } from '@/components/app-updater'
+import OnboardingGate from '@/components/onboarding-gate'
+import ContextualHelp from '@/components/contextual-help'
 
 export const metadata: Metadata = {
   title: 'Midor Studio',
@@ -28,14 +30,17 @@ export default function RootLayout({
         />
       </head>
       <body className="flex min-h-screen text-[var(--apple-label)] antialiased">
-        <SWRegister />
-        <ExternalLinkInterceptor />
-        <UpdateBanner />
-        <Nav />
-        <main className="midor-main flex-1 min-w-0 overflow-auto pt-12 md:pt-0">
-          <PageEnter>{children}</PageEnter>
-        </main>
-        <CommandPalette />
+        <OnboardingGate>
+          <SWRegister />
+          <ExternalLinkInterceptor />
+          <UpdateBanner />
+          <Nav />
+          <main className="midor-main flex-1 min-w-0 overflow-auto pt-12 md:pt-0">
+            <PageEnter>{children}</PageEnter>
+          </main>
+          <CommandPalette />
+          <ContextualHelp />
+        </OnboardingGate>
       </body>
     </html>
   )

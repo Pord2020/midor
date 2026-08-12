@@ -205,6 +205,7 @@ function FeedInner() {
           </button>
         ))}
         <select
+          aria-label="Filtrar por dominio"
           value={area}
           onChange={(e) => setArea(e.target.value)}
           className="px-3.5 py-2 rounded-full text-xs glass-thin text-[var(--apple-label-secondary)]"

@@ -72,7 +72,7 @@ async function pingServer(baseUrl) {
       signal: AbortSignal.timeout(4000)
     });
     return res.ok;
-  } catch (_) {
+  } catch {
     return false;
   }
 }
@@ -88,7 +88,7 @@ async function handleCacheGet(key, sendResponse) {
   try {
     const result = await chrome.storage.session.get([key]);
     sendResponse({ value: result[key] || null });
-  } catch (_) {
+  } catch {
     sendResponse({ value: null });
   }
 }
@@ -96,7 +96,7 @@ async function handleCacheGet(key, sendResponse) {
 async function handleCacheSet(key, value) {
   try {
     await chrome.storage.session.set({ [key]: value });
-  } catch (_) {}
+  } catch {}
 }
 
 // ── Install / update handler ──────────────────────────────────────────────

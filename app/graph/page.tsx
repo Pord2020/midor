@@ -166,6 +166,7 @@ function GraphInner() {
         </div>
         <div className="flex flex-wrap gap-2 items-center">
           <select
+            aria-label="Filtrar por tipo de nodo"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
             className="text-xs px-3 py-2 rounded-full glass-thin text-[var(--apple-label-secondary)]"
@@ -178,6 +179,7 @@ function GraphInner() {
             <option value="insight">Insights</option>
           </select>
           <select
+            aria-label="Filtrar por dominio"
             value={areaFilter}
             onChange={(e) => setAreaFilter(e.target.value)}
             className="text-xs px-3 py-2 rounded-full glass-thin text-[var(--apple-label-secondary)] max-w-[180px]"

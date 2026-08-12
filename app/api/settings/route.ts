@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
 import { invalidateSettingsCache } from '@/lib/settings'
 import { writeSecretsFile } from '@/lib/desktop-secrets'
+import { normalizeXaiModel } from '@/lib/xai-auth'
+import { providerSecretEnvKeys, type ProviderApiKeySetting } from '@/lib/provider-config'
+import { ONBOARDING_KEYS } from '@/lib/onboarding'
 
 /** Mirror API keys into app-data secrets.env so desktop survives restarts. */
 function persistSecretEnv(map: Record<string, string | undefined>) {
@@ -16,6 +19,12 @@ function maskKey(raw: string | null): string | null {
   if (!raw) return null
   if (raw.length <= 8) return '********'
   return `${raw.slice(0, 6)}${'*'.repeat(raw.length - 10)}${raw.slice(-4)}`
+}
+
+async function invalidateOnboardingAI(): Promise<void> {
+  await prisma.setting.deleteMany({
+    where: { key: { in: [ONBOARDING_KEYS.providerVerified, ONBOARDING_KEYS.questionVerified] } },
+  })
 }
 
 const ALLOWED_ANTHROPIC_MODELS = [
@@ -33,15 +42,32 @@ const ALLOWED_OPENAI_MODELS = [
 ] as const
 
 const ALLOWED_XAI_MODELS = [
-  'grok-3',
-  'grok-3-mini',
-  'grok-2-1212',
-  'grok-2-vision-1212',
+  'grok-4.5',
 ] as const
+
+const ALLOWED_GEMINI_MODELS = [
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+] as const
+
+function configuredProvider(value: string | undefined): 'anthropic' | 'openai' | 'xai' | 'gemini' | undefined {
+  switch (value?.trim().toLowerCase()) {
+    case 'anthropic': return 'anthropic'
+    case 'xai':
+    case 'grok': return 'xai'
+    case 'gemini':
+    case 'google': return 'gemini'
+    case 'openai':
+    case 'compatible':
+    case 'hcnsec': return 'openai'
+    default: return undefined
+  }
+}
 
 export async function GET(): Promise<NextResponse> {
   try {
-    const [anthropic, anthropicModel, provider, openai, openaiModel, xai, xaiModel, xClientId, xClientSecret, vaultPath, lastSync] = await Promise.all([
+    const [anthropic, anthropicModel, provider, openai, openaiModel, xai, xaiModel, gemini, geminiModel, xClientId, xClientSecret, vaultPath, lastSync] = await Promise.all([
       prisma.setting.findUnique({ where: { key: 'anthropicApiKey' } }),
       prisma.setting.findUnique({ where: { key: 'anthropicModel' } }),
       prisma.setting.findUnique({ where: { key: 'aiProvider' } }),
@@ -49,6 +75,8 @@ export async function GET(): Promise<NextResponse> {
       prisma.setting.findUnique({ where: { key: 'openaiModel' } }),
       prisma.setting.findUnique({ where: { key: 'xaiApiKey' } }),
       prisma.setting.findUnique({ where: { key: 'xaiModel' } }),
+      prisma.setting.findUnique({ where: { key: 'geminiApiKey' } }),
+      prisma.setting.findUnique({ where: { key: 'geminiModel' } }),
       prisma.setting.findUnique({ where: { key: 'x_oauth_client_id' } }),
       prisma.setting.findUnique({ where: { key: 'x_oauth_client_secret' } }),
       prisma.setting.findUnique({ where: { key: 'vaultPath' } }),
@@ -61,9 +89,15 @@ export async function GET(): Promise<NextResponse> {
       process.env.MIDOR_LLM_API_KEY?.trim(),
     )
     const defaultProvider =
-      (process.env.MIDOR_LLM_PROVIDER?.trim() ? 'openai' : undefined) ??
+      configuredProvider(process.env.MIDOR_LLM_PROVIDER) ??
       provider?.value ??
-      (process.env.XAI_API_KEY || process.env.GROK_API_KEY ? 'xai' : 'anthropic')
+      (process.env.XAI_API_KEY || process.env.GROK_API_KEY
+        ? 'xai'
+        : process.env.GEMINI_API_KEY
+          ? 'gemini'
+          : process.env.OPENAI_API_KEY
+            ? 'openai'
+            : 'anthropic')
 
     return NextResponse.json({
       provider: defaultProvider,
@@ -76,14 +110,20 @@ export async function GET(): Promise<NextResponse> {
       compatibleEnvConfigured,
       compatibleBaseUrl: compatibleEnvConfigured ? process.env.MIDOR_LLM_BASE_URL : null,
       xaiApiKey: maskKey(xai?.value ?? null),
-      hasXaiKey: xai !== null || !!(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
-      xaiModel: xaiModel?.value ?? process.env.XAI_MODEL ?? 'grok-3',
+      hasXaiKey: xai !== null,
+      xaiModel: normalizeXaiModel(xaiModel?.value ?? process.env.XAI_MODEL),
+      geminiApiKey: maskKey(gemini?.value ?? null),
+      hasGeminiKey: gemini !== null,
+      geminiModel: geminiModel?.value ?? process.env.GEMINI_MODEL ?? 'gemini-3.6-flash',
       xOAuthClientId: maskKey(xClientId?.value ?? null),
       xOAuthClientSecret: maskKey(xClientSecret?.value ?? null),
       hasXOAuth: !!xClientId?.value,
       vaultPath: vaultPath?.value ?? process.env.MIDOR_VAULT_PATH ?? null,
       lastVaultSync: lastSync?.value ?? null,
       envXaiConfigured: !!(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
+      envGeminiConfigured: !!process.env.GEMINI_API_KEY,
+      envOpenaiConfigured: !!process.env.OPENAI_API_KEY,
+      envAnthropicConfigured: !!process.env.ANTHROPIC_API_KEY,
     })
   } catch (err) {
     console.error('Settings GET error:', err)
@@ -103,6 +143,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     openaiModel?: string
     xaiApiKey?: string
     xaiModel?: string
+    geminiApiKey?: string
+    geminiModel?: string
     xOAuthClientId?: string
     xOAuthClientSecret?: string
   } = {}
@@ -112,11 +154,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 
-  const { anthropicApiKey, anthropicModel, provider, openaiApiKey, openaiModel, xaiApiKey, xaiModel } = body
+  const { anthropicApiKey, anthropicModel, provider, openaiApiKey, openaiModel, xaiApiKey, xaiModel, geminiApiKey, geminiModel } = body
 
   // Save provider if provided
   if (provider !== undefined) {
-    if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'xai') {
+    if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'xai' && provider !== 'gemini') {
       return NextResponse.json({ error: 'Invalid provider' }, { status: 400 })
     }
     await prisma.setting.upsert({
@@ -124,22 +166,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       update: { value: provider },
       create: { key: 'aiProvider', value: provider },
     })
+    await invalidateOnboardingAI()
     invalidateSettingsCache()
     return NextResponse.json({ saved: true })
   }
 
   if (xaiApiKey !== undefined) {
-    if (!xaiApiKey) {
-      await prisma.setting.deleteMany({ where: { key: 'xaiApiKey' } })
-      persistSecretEnv({ XAI_API_KEY: undefined, GROK_API_KEY: undefined })
-    } else {
-      await prisma.setting.upsert({
-        where: { key: 'xaiApiKey' },
-        update: { value: xaiApiKey },
-        create: { key: 'xaiApiKey', value: xaiApiKey },
-      })
-      persistSecretEnv({ XAI_API_KEY: xaiApiKey })
+    if (typeof xaiApiKey !== 'string' || xaiApiKey.trim() === '') {
+      return NextResponse.json({ error: 'Invalid xaiApiKey value' }, { status: 400 })
     }
+    const trimmed = xaiApiKey.trim()
+    await prisma.setting.upsert({
+      where: { key: 'xaiApiKey' },
+      update: { value: trimmed },
+      create: { key: 'xaiApiKey', value: trimmed },
+    })
+    await invalidateOnboardingAI()
+    persistSecretEnv({ XAI_API_KEY: trimmed, GROK_API_KEY: undefined })
     invalidateSettingsCache()
     return NextResponse.json({ saved: true })
   }
@@ -153,6 +196,37 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       update: { value: xaiModel },
       create: { key: 'xaiModel', value: xaiModel },
     })
+    await invalidateOnboardingAI()
+    invalidateSettingsCache()
+    return NextResponse.json({ saved: true })
+  }
+
+  if (geminiApiKey !== undefined) {
+    if (typeof geminiApiKey !== 'string' || geminiApiKey.trim() === '') {
+      return NextResponse.json({ error: 'Invalid geminiApiKey value' }, { status: 400 })
+    }
+    const trimmed = geminiApiKey.trim()
+    await prisma.setting.upsert({
+      where: { key: 'geminiApiKey' },
+      update: { value: trimmed },
+      create: { key: 'geminiApiKey', value: trimmed },
+    })
+    await invalidateOnboardingAI()
+    persistSecretEnv({ GEMINI_API_KEY: trimmed })
+    invalidateSettingsCache()
+    return NextResponse.json({ saved: true })
+  }
+
+  if (geminiModel !== undefined) {
+    if (!(ALLOWED_GEMINI_MODELS as readonly string[]).includes(geminiModel)) {
+      return NextResponse.json({ error: 'Invalid Gemini model' }, { status: 400 })
+    }
+    await prisma.setting.upsert({
+      where: { key: 'geminiModel' },
+      update: { value: geminiModel },
+      create: { key: 'geminiModel', value: geminiModel },
+    })
+    await invalidateOnboardingAI()
     invalidateSettingsCache()
     return NextResponse.json({ saved: true })
   }
@@ -167,6 +241,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       update: { value: anthropicModel },
       create: { key: 'anthropicModel', value: anthropicModel },
     })
+    await invalidateOnboardingAI()
     invalidateSettingsCache()
     return NextResponse.json({ saved: true })
   }
@@ -185,6 +260,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       update: { value: openaiModel },
       create: { key: 'openaiModel', value: openaiModel },
     })
+    await invalidateOnboardingAI()
     invalidateSettingsCache()
     return NextResponse.json({ saved: true })
   }
@@ -201,6 +277,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         update: { value: trimmed },
         create: { key: 'anthropicApiKey', value: trimmed },
       })
+      await invalidateOnboardingAI()
       persistSecretEnv({ ANTHROPIC_API_KEY: trimmed })
       invalidateSettingsCache()
       return NextResponse.json({ saved: true })
@@ -225,6 +302,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         update: { value: trimmed },
         create: { key: 'openaiApiKey', value: trimmed },
       })
+      await invalidateOnboardingAI()
       persistSecretEnv({ OPENAI_API_KEY: trimmed })
       invalidateSettingsCache()
       return NextResponse.json({ saved: true })
@@ -274,12 +352,34 @@ export async function DELETE(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 
-  const allowed = ['anthropicApiKey', 'openaiApiKey', 'x_oauth_client_id', 'x_oauth_client_secret']
+  const allowed = ['anthropicApiKey', 'openaiApiKey', 'xaiApiKey', 'geminiApiKey', 'x_oauth_client_id', 'x_oauth_client_secret']
   if (!body.key || !allowed.includes(body.key)) {
     return NextResponse.json({ error: 'Invalid key' }, { status: 400 })
   }
 
-  await prisma.setting.deleteMany({ where: { key: body.key } })
+  const envKeys = body.key.endsWith('ApiKey')
+    ? providerSecretEnvKeys(body.key as ProviderApiKeySetting)
+    : []
+  if (envKeys.length > 0) {
+    try {
+      writeSecretsFile(Object.fromEntries(envKeys.map((key) => [key, undefined])))
+    } catch (err) {
+      console.error('[settings] failed to remove key from local secret storage:', err)
+      return NextResponse.json({ error: 'Failed to remove local secret storage' }, { status: 500 })
+    }
+  }
+
+  try {
+    await prisma.setting.deleteMany({ where: { key: body.key } })
+    if (body.key.endsWith('ApiKey')) await invalidateOnboardingAI()
+  } catch (err) {
+    console.error('[settings] failed to remove key from database:', err)
+    return NextResponse.json({ error: 'Failed to remove saved setting' }, { status: 500 })
+  }
+
+  if (envKeys.length > 0) {
+    for (const key of envKeys) delete process.env[key]
+  }
   invalidateSettingsCache()
   return NextResponse.json({ deleted: true })
 }

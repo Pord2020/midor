@@ -161,10 +161,10 @@
               updateBadgeCount(event.data.length);
             }
             if (event.type === 'done') return;
-          } catch (_) {}
+          } catch {}
         }
       }
-    } catch (_) {
+    } catch {
       // Silently fail — badge count is a nice-to-have
     }
   }

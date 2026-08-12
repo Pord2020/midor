@@ -3,6 +3,7 @@ import OpenAI from 'openai'
 import { resolveAnthropicClient } from './claude-cli-auth'
 import { resolveOpenAIClient } from './openai-auth'
 import { resolveXAIClient, DEFAULT_XAI_MODEL } from './xai-auth'
+import { resolveGeminiClient } from './gemini-auth'
 import { getProvider } from './settings'
 import prisma from './db'
 
@@ -21,7 +22,7 @@ export interface AIResponse {
   text: string
 }
 
-export type AIProvider = 'anthropic' | 'openai' | 'xai'
+export type AIProvider = 'anthropic' | 'openai' | 'xai' | 'gemini'
 
 export interface AIClient {
   provider: AIProvider
@@ -58,12 +59,14 @@ export class AnthropicAIClient implements AIClient {
       return { role: m.role as 'user' | 'assistant', content: blocks }
     })
 
-    const msg = await this.sdk.messages.create({
-      model: params.model,
-      max_tokens: params.max_tokens,
-      messages,
-      ...(params.signal ? { signal: params.signal } : {}),
-    })
+    const msg = await this.sdk.messages.create(
+      {
+        model: params.model,
+        max_tokens: params.max_tokens,
+        messages,
+      },
+      params.signal ? { signal: params.signal } : undefined,
+    )
 
     const textBlock = msg.content.find(b => b.type === 'text')
     const text = textBlock && 'text' in textBlock ? textBlock.text : ''
@@ -76,7 +79,7 @@ export class AnthropicAIClient implements AIClient {
 export class OpenAIAIClient implements AIClient {
   constructor(
     private sdk: OpenAI,
-    public provider: 'openai' | 'xai' = 'openai',
+    public provider: 'openai' | 'xai' | 'gemini' = 'openai',
   ) {}
 
   async createMessage(params: { model: string; max_tokens: number; messages: AIMessage[]; signal?: AbortSignal }): Promise<AIResponse> {
@@ -106,12 +109,14 @@ export class OpenAIAIClient implements AIClient {
       return { role: 'user' as const, content: parts }
     })
 
-    const request = (model: string) => this.sdk.chat.completions.create({
-      model,
-      max_tokens: params.max_tokens,
-      messages,
-      ...(params.signal ? { signal: params.signal } : {}),
-    })
+    const request = (model: string) => this.sdk.chat.completions.create(
+      {
+        model,
+        max_tokens: params.max_tokens,
+        messages,
+      },
+      params.signal ? { signal: params.signal } : undefined,
+    )
 
     const extractText = (completion: OpenAI.Chat.Completions.ChatCompletion): string => {
       const text = completion.choices[0]?.message?.content
@@ -156,15 +161,20 @@ async function getDbKey(key: string): Promise<string | undefined> {
 }
 
 export async function resolveAIClient(options: {
-  overrideKey?: string
   dbKey?: string
 } = {}): Promise<AIClient> {
   const provider = await getProvider()
 
   if (provider === 'xai') {
     const dbKey = options.dbKey ?? (await getDbKey('xaiApiKey'))
-    const client = resolveXAIClient({ overrideKey: options.overrideKey, dbKey })
+    const client = resolveXAIClient({ dbKey })
     return new OpenAIAIClient(client, 'xai')
+  }
+
+  if (provider === 'gemini') {
+    const dbKey = options.dbKey ?? (await getDbKey('geminiApiKey'))
+    const client = resolveGeminiClient({ dbKey })
+    return new OpenAIAIClient(client, 'gemini')
   }
 
   if (provider === 'openai') {

@@ -71,7 +71,7 @@ function SelectMenu({
 }) {
   return (
     <Select.Root value={value || '_all'} onValueChange={(v) => onChange(v === '_all' ? '' : v)}>
-      <Select.Trigger className="flex items-center gap-2 px-3 py-2 rounded-[12px] glass-thin text-sm text-zinc-400 hover:border-[var(--glass-border)] hover:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[var(--apple-blue)]/35 focus:border-transparent transition-all min-w-[120px] shrink-0">
+      <Select.Trigger aria-label={placeholder} className="flex items-center gap-2 px-3 py-2 rounded-[12px] glass-thin text-sm text-zinc-400 hover:border-[var(--glass-border)] hover:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-[var(--apple-blue)]/35 focus:border-transparent transition-all min-w-[120px] shrink-0">
         <Select.Value placeholder={placeholder} />
         <Select.Icon className="ml-auto">
           <ChevronDown size={12} className="text-zinc-600" />

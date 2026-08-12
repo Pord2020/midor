@@ -1,0 +1,323 @@
+# PR / feature-branch CI — no production secrets, no release publish.
+# Triggered on pull_request and push to non-main feature branches.
+
+name: PR CI
+
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MIDOR_SKIP_MIGRATE: '0'
+  # Property tests (when present)
+  MIDOR_FC_RUNS: '1000'
+  # No production signing keys required
+  CI: 'true'
+
+jobs:
+  quality:
+    name: Lint · tsc · unit · migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Prisma generate
+        run: npx prisma generate
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Lint (scoped source)
+        run: >
+          npx eslint
+          app components hooks lib scripts proxy.ts instrumentation.ts
+          next.config.ts prisma.config.ts
+          --max-warnings 0
+          --no-error-on-unmatched-pattern
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Learning + wave2 synth
+        run: |
+          npm run test:learning
+          npm run test:wave2
+
+      - name: Migrator tests
+        run: npm run test:migrate
+
+      - name: Clean DB migrate bootstrap
+        run: |
+          DB="$RUNNER_TEMP/midor-ci-empty.db"
+          npx tsx scripts/create-empty-db.ts --out "$DB"
+          npx tsx scripts/migrate-startup.ts --db "$DB"
+          # Second run must stay green (idempotent)
+          npx tsx scripts/migrate-startup.ts --db "$DB"
+
+      - name: Upload reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-logs
+          path: |
+            test-results/**
+            coverage/**
+            reports/**
+          if-no-files-found: ignore
+
+  property:
+    name: Property tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Property (MIDOR_FC_RUNS=${{ env.MIDOR_FC_RUNS }})
+        run: npm run test:property --if-present
+        env:
+          MIDOR_FC_RUNS: '1000'
+
+  gherkin:
+    name: Gherkin / cucumber
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run test:gherkin --if-present
+
+  coverage:
+    name: Coverage gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Coverage
+        run: npm run test:coverage --if-present
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            coverage/**
+            reports/coverage/**
+          if-no-files-found: ignore
+
+  mcp:
+    name: MCP contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run mcp:self-test
+      - run: npm run mcp:smoke --if-present
+
+  build:
+    name: Next build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Prepare clean build DB
+        run: npx tsx scripts/create-empty-db.ts --out "$RUNNER_TEMP/midor-ci-build.db"
+      - name: Production build
+        run: npm run build
+        env:
+          MIDOR_SKIP_MIGRATE: '1'
+          # Avoid needing real vault/API keys
+          DATABASE_URL: file:${{ runner.temp }}/midor-ci-build.db
+
+  e2e:
+    name: Playwright e2e (chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Install Playwright chromium
+        run: npx playwright install --with-deps chromium
+      - name: Prepare clean test DB
+        run: |
+          npx tsx scripts/create-empty-db.ts --out "$RUNNER_TEMP/midor-e2e.db"
+          echo "DATABASE_URL=file:$RUNNER_TEMP/midor-e2e.db" >> "$GITHUB_ENV"
+      - name: QA browser (legacy + clean install)
+        run: npm run test:qa
+        env:
+          MIDOR_SKIP_MIGRATE: '0'
+          CI: 'true'
+      - name: Product journeys
+        run: npm run test:journeys
+        env:
+          MIDOR_SKIP_MIGRATE: '0'
+          CI: 'true'
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            test-results/**
+            playwright-report/**
+          if-no-files-found: ignore
+
+  mutation:
+    name: Mutation targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Mutation testing
+        run: |
+          npm run test:mutation:validators
+          npm run test:mutation:oauth-pure
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: |
+            reports/mutation/**
+            .stryker-tmp/**
+            stryker-tmp/**
+          if-no-files-found: ignore
+
+  audit:
+    name: npm audit + secret hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: npm audit (prod, moderate)
+        run: npm audit --omit=dev --audit-level=moderate
+      - name: Secret scan (safe patterns only)
+        run: |
+          set -euo pipefail
+          # Fail if private key material or common secret files are tracked
+          if git ls-files | grep -E '(^|/)(\.env\.local|secrets\.env|.*\.pem|.*\.key)$' ; then
+            echo "Tracked secret-like files found" >&2
+            exit 1
+          fi
+          # Fail if Tauri private key path content leaked into tree
+          if git grep -nE 'BEGIN (RSA |OPENSSH |TAURI )?PRIVATE KEY' -- ':!.github/**' ':!docs/**' || true; then
+            matches=$(git grep -nE 'BEGIN (RSA |OPENSSH |TAURI )?PRIVATE KEY' -- ':!.github/**' ':!docs/**' || true)
+            if [ -n "$matches" ]; then
+              echo "$matches" >&2
+              echo "Private key material detected in repo" >&2
+              exit 1
+            fi
+          fi
+          # High-entropy xAI/OpenAI style keys (sk- / xai-) in non-example files
+          if git grep -nE '(sk-[a-zA-Z0-9]{20,}|xai-[a-zA-Z0-9]{20,})' -- \
+              ':!*.example' ':!*.md' ':!docs/**' ':!.github/**' || true; then
+            matches=$(git grep -nE '(sk-[a-zA-Z0-9]{20,}|xai-[a-zA-Z0-9]{20,})' -- \
+              ':!*.example' ':!*.md' ':!docs/**' ':!.github/**' || true)
+            if [ -n "$matches" ]; then
+              echo "Possible API key material:" >&2
+              echo "$matches" >&2
+              exit 1
+            fi
+          fi
+          echo "Secret hygiene OK"
+
+  desktop-smoke:
+    name: Desktop server + Rust smoke (no publish)
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build isolated desktop server bundle
+        env:
+          MIDOR_DESKTOP: '1'
+          MIDOR_SKIP_GIFT_SEED: '1'
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          npx prisma generate
+          npm run build:desktop
+          test -f src-tauri/resources/server/SOURCE_SHA
+          test -f src-tauri/resources/server/MIDOR_DESKTOP.txt
+          grep -q 'SOURCE_SHA=' src-tauri/resources/server/MIDOR_DESKTOP.txt
+          test -f src-tauri/resources/server/prisma/empty.db
+          test ! -f src-tauri/resources/server/prisma/dev.db
+          if find src-tauri/resources/server/prisma -maxdepth 1 -type f -name '*.db*' ! -name 'empty.db' -print -quit | grep -q .; then
+            echo "unexpected database file in desktop bundle" >&2
+            exit 1
+          fi
+          echo "desktop server smoke OK"
+          cat src-tauri/resources/server/MIDOR_DESKTOP.txt
+      - name: Compile Tauri shell
+        run: cargo check --manifest-path src-tauri/Cargo.toml --locked
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-smoke-logs
+          path: |
+            src-tauri/resources/server/MIDOR_DESKTOP.txt
+            src-tauri/resources/SOURCE_SHA
+          if-no-files-found: ignore

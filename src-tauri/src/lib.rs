@@ -282,10 +282,14 @@ fn ensure_server(app: &AppHandle) -> Result<(), String> {
   // Release: servidor standalone + Node sidecar
   let server_dir = resolve_server_dir(app)?;
 
-  let data_dir = app
-    .path()
-    .app_data_dir()
-    .map_err(|e| format!("app_data_dir: {e}"))?;
+  let data_dir = if let Ok(override_dir) = std::env::var("MIDOR_APP_DATA") {
+    PathBuf::from(override_dir)
+  } else {
+    app
+      .path()
+      .app_data_dir()
+      .map_err(|e| format!("app_data_dir: {e}"))?
+  };
   std::fs::create_dir_all(&data_dir).map_err(|e| format!("mkdir data: {e}"))?;
   let db_path = data_dir.join("midor.db");
   // Primer arranque: DB limpia (sin taxonomía ni claves del desarrollador).
@@ -300,10 +304,6 @@ fn ensure_server(app: &AppHandle) -> Result<(), String> {
       Some(bundled_dev)
     } else if empty.is_file() {
       Some(empty)
-    } else if bundled_dev.is_file() {
-      // Fallback legacy: better empty tables than crash; user can wipe.
-      log::warn!("empty.db ausente — usando dev.db empaquetado (solo dev).");
-      Some(bundled_dev)
     } else {
       None
     };
@@ -313,7 +313,7 @@ fn ensure_server(app: &AppHandle) -> Result<(), String> {
         Err(e) => log::warn!("No se pudo copiar DB plantilla: {e}"),
       }
     } else {
-      log::warn!("Sin plantilla de DB — el schema puede faltar hasta db push.");
+      return Err("El bundle no contiene prisma/empty.db; se cancela el arranque para no usar una DB de desarrollo.".into());
     }
   }
   let log_path = data_dir.join("server.log");

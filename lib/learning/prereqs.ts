@@ -10,6 +10,7 @@ import prisma from '@/lib/db'
 import { resolveAIClient } from '@/lib/ai-client'
 import { getActiveModel } from '@/lib/settings'
 import { exportLearningGraphToVault } from './export-taxonomy'
+import { isAssessmentLikeNode } from './path'
 
 type ConceptRow = {
   id: string
@@ -20,7 +21,8 @@ type ConceptRow = {
   sourceType: string
 }
 
-function wouldCreateCycle(
+/** Pure cycle check for the prerequisite DAG policy. */
+export function wouldCreateCycle(
   edges: Array<{ topicId: string; prerequisiteId: string }>,
   topicId: string,
   prerequisiteId: string,
@@ -56,9 +58,19 @@ async function upsertEdge(opts: {
   reason: string
   source: string
   existing: Array<{ topicId: string; prerequisiteId: string }>
+  /** Optional node metadata to block assessment/SIMCE/PAES */
+  topicMeta?: ConceptRow | null
+  prereqMeta?: ConceptRow | null
 }): Promise<boolean> {
   if (opts.topicId === opts.prerequisiteId) return false
   if (wouldCreateCycle(opts.existing, opts.topicId, opts.prerequisiteId)) return false
+  if (opts.topicMeta && isAssessmentLikeNode(opts.topicMeta)) return false
+  if (opts.prereqMeta && isAssessmentLikeNode(opts.prereqMeta)) return false
+  // AI / wikilink derived edges start pending_review — they do not order paths until accepted.
+  const status =
+    opts.source === 'manual' || opts.source === 'official' || opts.source === 'structural'
+      ? 'accepted'
+      : 'pending_review'
   try {
     await prisma.prerequisiteEdge.upsert({
       where: {
@@ -73,6 +85,7 @@ async function upsertEdge(opts: {
         strength: opts.strength,
         reason: opts.reason,
         source: opts.source,
+        status,
       },
       update: {
         // manual edges win; don't overwrite manual
@@ -94,13 +107,23 @@ async function upsertEdge(opts: {
           strength: opts.strength,
           reason: opts.reason,
           source: opts.source,
+          status,
         },
       })
     }
-    opts.existing.push({
-      topicId: opts.topicId,
-      prerequisiteId: opts.prerequisiteId,
-    })
+    // Only accepted edges participate in cycle tracking for ordering-relevant graph.
+    if (status === 'accepted' || row?.status === 'accepted') {
+      opts.existing.push({
+        topicId: opts.topicId,
+        prerequisiteId: opts.prerequisiteId,
+      })
+    } else {
+      // Still track for cycle prevention among pending candidates in this run
+      opts.existing.push({
+        topicId: opts.topicId,
+        prerequisiteId: opts.prerequisiteId,
+      })
+    }
     return true
   } catch {
     return false
@@ -119,7 +142,9 @@ async function edgesFromWikilinks(
   let created = 0
   const byId = new Map(concepts.map((c) => [c.id, c]))
   const conceptOnly = new Set(
-    concepts.filter((c) => c.sourceType === 'concepto').map((c) => c.id),
+    concepts
+      .filter((c) => c.sourceType === 'concepto' && !isAssessmentLikeNode(c))
+      .map((c) => c.id),
   )
   const links = await prisma.wikiLink.findMany({
     where: { fromId: { in: [...conceptOnly] }, toId: { not: null } },
@@ -131,6 +156,7 @@ async function edgesFromWikilinks(
     const from = byId.get(link.fromId)
     const to = byId.get(link.toId)
     if (!from || !to) continue
+    if (isAssessmentLikeNode(from) || isAssessmentLikeNode(to)) continue
     if (from.area && to.area && from.area !== to.area) continue
     const n = countByTopic.get(link.fromId) ?? 0
     if (n >= 2) continue
@@ -141,6 +167,8 @@ async function edgesFromWikilinks(
       reason: 'Wikilink en el vault (mismo dominio)',
       source: 'wikilink',
       existing,
+      topicMeta: from,
+      prereqMeta: to,
     })
     if (ok) {
       created++
@@ -220,6 +248,7 @@ Reglas estrictas:
         const topic = batch[e.topicIndex]
         const prereq = batch[e.prereqIndex]
         if (!topic || !prereq || topic.id === prereq.id) continue
+        if (isAssessmentLikeNode(topic) || isAssessmentLikeNode(prereq)) continue
         const n = countByTopic.get(topic.id) ?? 0
         if (n >= 4) continue
         const ok = await upsertEdge({
@@ -229,6 +258,8 @@ Reglas estrictas:
           reason: e.reason ?? 'Inferido por IA (curriculum)',
           source: 'ai',
           existing,
+          topicMeta: topic,
+          prereqMeta: prereq,
         })
         if (ok) {
           created++
@@ -258,7 +289,7 @@ export async function inferPrerequisites(options: {
     ...(options.area ? { area: options.area } : {}),
   }
 
-  const all = await prisma.bookmark.findMany({
+  const rawAll = await prisma.bookmark.findMany({
     where,
     take: options.limit ?? 200,
     orderBy: [{ area: 'asc' }, { title: 'asc' }],
@@ -271,6 +302,8 @@ export async function inferPrerequisites(options: {
       sourceType: true,
     },
   })
+  // Never include assessment / SIMCE / PAES as graph nodes for prereq inference.
+  const all = rawAll.filter((c) => !isAssessmentLikeNode(c))
 
   if (all.length < 2) {
     return {

@@ -157,8 +157,8 @@ export default function VaultSyncPanel() {
               Capturas pendientes ({pending.pendingCount})
             </h3>
             <p className="text-[11px] text-[var(--apple-label-secondary)] mb-3">
-              URLs capturadas que aún son stubs. Procesa con <code className="text-[var(--apple-label)]">ytvault</code>{' '}
-              / <code className="text-[var(--apple-label)]">cerebro-x</code> / <code className="text-[var(--apple-label)]">/ingest</code>{' '}
+              URLs capturadas que aún necesitan contenido. Procesa YouTube con <code className="text-[var(--apple-label)]">ytvault</code>{' '}
+              y otras fuentes con <code className="text-[var(--apple-label)]">/ingest</code>{' '}
               y vuelve a sincronizar.
             </p>
             <ul className="space-y-1.5 max-h-40 overflow-y-auto">

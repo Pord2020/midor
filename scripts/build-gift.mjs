@@ -95,7 +95,7 @@ if (existsSync(keyPath)) {
 // 1) package Next + seed
 run('npm', ['run', 'build:desktop'], {
   MIDOR_BUNDLE_XAI_KEY: xai,
-  XAI_MODEL: local.XAI_MODEL || process.env.XAI_MODEL || 'grok-3',
+  XAI_MODEL: local.XAI_MODEL || process.env.XAI_MODEL || 'grok-4.5',
 })
 
 // 2) Tauri .app + .dmg

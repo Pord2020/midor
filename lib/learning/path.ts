@@ -14,16 +14,48 @@ export type PathStep = {
   reason?: string | null
 }
 
+/** Assessment / SIMCE / PAES never act as curricular prerequisites. */
+export function isAssessmentNode(n: {
+  sourceType?: string | null
+  sourceId?: string | null
+  title?: string | null
+  text?: string | null
+}): boolean {
+  const type = (n.sourceType ?? '').toLowerCase()
+  if (type === 'assessment' || type === 'evaluacion' || type === 'evaluación') return true
+  const blob = `${n.sourceId ?? ''} ${n.title ?? ''} ${n.text ?? ''}`.toLowerCase()
+  return /\bsimce\b|\bpaes\b|\bassessment\b|evaluaci[oó]n\s+estandarizada/.test(blob)
+}
+
+/** Alias used by prereqs / call sites. */
+export const isAssessmentLikeNode = isAssessmentNode
+
 /**
  * Ordered learning path: foundations → seed.
  * Uses longest-path levels on the prereq DAG; tolerates residual cycles.
+ * Policy:
+ * - only `accepted` edges order the path
+ * - `rejected` and `pending_review` never order
+ * - assessment / SIMCE / PAES nodes never act as prerequisites
  */
 export async function buildLearningPath(seedId: string): Promise<PathStep[]> {
-  const edges = await prisma.prerequisiteEdge.findMany()
-  // topic depends on prereq
+  const edges = await prisma.prerequisiteEdge.findMany({
+    where: { status: 'accepted' },
+  })
+  const bookmarkMeta = await prisma.bookmark.findMany({
+    select: { id: true, sourceType: true, sourceId: true, title: true, text: true },
+  })
+  const byIdMeta = new Map(bookmarkMeta.map((b) => [b.id, b]))
+
+  // topic depends on prereq — only accepted, non-assessment edges
   const prereqsOf = new Map<string, string[]>()
   const edgeMeta = new Map<string, { strength: string; reason: string | null }>()
   for (const e of edges) {
+    if (e.topicId === e.prerequisiteId) continue
+    const prereqNode = byIdMeta.get(e.prerequisiteId)
+    if (prereqNode && isAssessmentNode(prereqNode)) continue
+    const topicNode = byIdMeta.get(e.topicId)
+    if (topicNode && isAssessmentNode(topicNode) && e.topicId !== seedId) continue
     const list = prereqsOf.get(e.topicId) ?? []
     list.push(e.prerequisiteId)
     prereqsOf.set(e.topicId, list)
@@ -96,10 +128,11 @@ export async function buildLearningPath(seedId: string): Promise<PathStep[]> {
     const id = ordered[i]!
     const b = byId.get(id)
     if (!b) continue
-    // reason from direct edge seed←this if any
+    // Never include assessment nodes as ordered foundations (seed alone ok if user picked it)
+    if (isAssessmentNode(b) && id !== seedId) continue
     const meta = edgeMeta.get(`${seedId}→${id}`)
     steps.push({
-      step: i + 1,
+      step: steps.length + 1,
       id: b.id,
       title: b.title,
       text: b.text,
@@ -119,7 +152,7 @@ export async function buildLearningPath(seedId: string): Promise<PathStep[]> {
 export async function getNodeLearningContext(nodeId: string) {
   const [directPrereqs, directUnlocks, path] = await Promise.all([
     prisma.prerequisiteEdge.findMany({
-      where: { topicId: nodeId },
+      where: { topicId: nodeId, status: 'accepted' },
       include: {
         prerequisite: {
           select: {
@@ -134,7 +167,7 @@ export async function getNodeLearningContext(nodeId: string) {
       orderBy: [{ strength: 'asc' }, { reason: 'asc' }],
     }),
     prisma.prerequisiteEdge.findMany({
-      where: { prerequisiteId: nodeId },
+      where: { prerequisiteId: nodeId, status: 'accepted' },
       include: {
         topic: {
           select: {
@@ -152,23 +185,27 @@ export async function getNodeLearningContext(nodeId: string) {
 
   return {
     path,
-    prerequisites: directPrereqs.map((e) => ({
-      id: e.prerequisite.id,
-      title: e.prerequisite.title,
-      text: e.prerequisite.text?.slice(0, 200) ?? null,
-      area: e.prerequisite.area,
-      sourceType: e.prerequisite.sourceType,
-      strength: e.strength,
-      reason: e.reason,
-    })),
-    unlocks: directUnlocks.map((e) => ({
-      id: e.topic.id,
-      title: e.topic.title,
-      text: e.topic.text?.slice(0, 200) ?? null,
-      area: e.topic.area,
-      sourceType: e.topic.sourceType,
-      strength: e.strength,
-      reason: e.reason,
-    })),
+    prerequisites: directPrereqs
+      .filter((e) => !isAssessmentNode(e.prerequisite))
+      .map((e) => ({
+        id: e.prerequisite.id,
+        title: e.prerequisite.title,
+        text: e.prerequisite.text?.slice(0, 200) ?? null,
+        area: e.prerequisite.area,
+        sourceType: e.prerequisite.sourceType,
+        strength: e.strength,
+        reason: e.reason,
+      })),
+    unlocks: directUnlocks
+      .filter((e) => !isAssessmentNode(e.topic))
+      .map((e) => ({
+        id: e.topic.id,
+        title: e.topic.title,
+        text: e.topic.text?.slice(0, 200) ?? null,
+        area: e.topic.area,
+        sourceType: e.topic.sourceType,
+        strength: e.strength,
+        reason: e.reason,
+      })),
   }
 }

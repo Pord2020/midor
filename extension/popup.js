@@ -223,7 +223,7 @@ async function init() {
         await runSearch(query);
         return;
       }
-    } catch (_) {
+    } catch {
       // Content script not yet injected or no tweet on page — fall through
     }
   }
@@ -256,7 +256,7 @@ async function checkConnection() {
       return true;
     }
     throw new Error(`HTTP ${res.status}`);
-  } catch (err) {
+  } catch {
     statusDot.className = 'status-dot error';
     statusText.textContent = `Cannot reach Siftly — check settings`;
     showEmpty('Cannot connect to Siftly. Make sure it is running and the URL is correct in settings.');
@@ -321,7 +321,7 @@ async function askBookmarks(question) {
         if (event.type === 'done') {
           return sources;
         }
-      } catch (_) {
+      } catch {
         // Ignore malformed SSE lines
       }
     }
@@ -365,7 +365,7 @@ function buildCard(source) {
   if (createdAt) {
     try {
       dateStr = new Date(createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-    } catch (_) {}
+    } catch {}
   }
 
   // Avatar initials fallback

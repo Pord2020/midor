@@ -34,9 +34,9 @@ export async function POST(request: NextRequest): Promise<Response> {
 }
 
 export async function GET(): Promise<Response> {
-  const { DEFAULT_VAULT_PATH } = await import('@/lib/vault-paths')
+  const { getConfiguredVaultPath } = await import('@/lib/vault-paths')
   return NextResponse.json({
-    defaultVaultPath: process.env.MIDOR_VAULT_PATH || DEFAULT_VAULT_PATH,
+    defaultVaultPath: getConfiguredVaultPath(),
     indexing: isIndexRunning(),
     hint: 'POST para reindexar el vault en la base local',
   })

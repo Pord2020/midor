@@ -20,16 +20,25 @@ import {
   readdirSync,
   lstatSync,
   readlinkSync,
+  mkdtempSync,
 } from 'fs'
-import { join, dirname } from 'path'
+import { basename, join, dirname } from 'path'
+import { tmpdir } from 'os'
 import { fileURLToPath } from 'url'
 import { spawnSync } from 'child_process'
+import { createHash } from 'crypto'
 import { ensureNodeSidecars } from './fetch-node-sidecar.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = join(__dirname, '..')
 const outServer = join(root, 'src-tauri', 'resources', 'server')
 const binariesDir = join(root, 'src-tauri', 'binaries')
+const buildTempRoot = mkdtempSync(join(tmpdir(), 'midor-desktop-build-'))
+const isolatedBuildDb = join(buildTempRoot, 'empty.db')
+
+process.once('exit', () => {
+  rmSync(buildTempRoot, { recursive: true, force: true })
+})
 
 function run(cmd, args, env = {}, opts = {}) {
   console.log(`\n> ${cmd} ${args.join(' ')}`)
@@ -226,6 +235,34 @@ function hostTriple() {
   return null
 }
 
+/**
+ * Source revision embedded in the desktop server artifact.
+ * Prefer CI (GITHUB_SHA) → git HEAD → unknown.
+ */
+function resolveSourceSha() {
+  if (process.env.SOURCE_SHA) return String(process.env.SOURCE_SHA).trim()
+  if (process.env.GITHUB_SHA) return String(process.env.GITHUB_SHA).trim()
+  const r = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  if (r.status === 0) return (r.stdout || '').trim()
+  return 'unknown'
+}
+
+function sha256File(filePath) {
+  if (!existsSync(filePath)) return null
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex')
+}
+
+function statSyncSafe(p) {
+  try {
+    return readFileSync(p).length
+  } catch {
+    return 0
+  }
+}
+
 /** Remove traced/dev junk that must never ship inside the .app. */
 function stripServerBloat(serverDir) {
   const dropDirs = [
@@ -252,6 +289,10 @@ function stripServerBloat(serverDir) {
     }
   }
   for (const name of [
+    '.env',
+    '.env.local',
+    '.env.development',
+    '.env.production',
     'mcp-server.js',
     'mcp-server.mjs',
     'mcp-server.ts',
@@ -278,19 +319,12 @@ function writeGiftSeedSecrets(serverDir) {
   const serverSeed = join(serverDir, 'seed-secrets.env')
   const resourcesSeed = join(resourcesRoot, 'seed-secrets.env')
   const key = (process.env.MIDOR_BUNDLE_XAI_KEY || '').trim()
-  const model = (process.env.XAI_MODEL || '').trim() || 'grok-3'
+  const model = (process.env.XAI_MODEL || '').trim() || 'grok-4.5'
 
   if (process.env.MIDOR_SKIP_GIFT_SEED === '1' || !key) {
     rmSync(serverSeed, { force: true })
     rmSync(resourcesSeed, { force: true })
     console.log('  gift seed skipped (set MIDOR_BUNDLE_XAI_KEY explicitly to opt in)')
-    return
-  }
-
-  if (!key) {
-    console.log(
-      '  gift seed: no XAI key found — recipient will need Settings → API key',
-    )
     return
   }
 
@@ -331,7 +365,6 @@ function rebuildNativesWithSidecar(nodeBin, serverDir) {
   const env = {
     ...process.env,
     PATH: `${nodeDir}:${process.env.PATH || ''}`,
-    npm_config_runtime: 'node',
   }
 
   // Verificar versión
@@ -344,24 +377,35 @@ function rebuildNativesWithSidecar(nodeBin, serverDir) {
     return
   }
 
-  // npm rebuild with sidecar first on PATH → correct ABI for embedded Node
-  const rebuild = spawnSync(
-    process.platform === 'win32' ? 'npm.cmd' : 'npm',
-    ['rebuild', 'better-sqlite3', '--build-from-source'],
-    {
-      cwd: serverDir,
-      env,
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-    },
-  )
+  // A Next standalone copy normally omits binding.gyp and the native sources.
+  // Only rebuild in place when those sources are actually present; otherwise
+  // go directly to the complete root package and copy the resulting binding.
+  const standaloneHasNativeSources = existsSync(join(bsql, 'binding.gyp'))
+  const rebuild = standaloneHasNativeSources
+    ? spawnSync(
+        process.platform === 'win32' ? 'npm.cmd' : 'npm',
+        ['rebuild', 'better-sqlite3'],
+        {
+          cwd: serverDir,
+          env,
+          stdio: 'inherit',
+          shell: process.platform === 'win32',
+        },
+      )
+    : { status: 1 }
+
+  if (!standaloneHasNativeSources) {
+    console.log('  standalone sin fuentes nativas; rebuild desde root')
+  }
 
   if (rebuild.status !== 0) {
     // Last resort: rebuild from monorepo node_modules into server
-    console.warn('  rebuild en server falló; reintentando desde root…')
+    if (standaloneHasNativeSources) {
+      console.warn('  rebuild en server falló; reintentando desde root…')
+    }
     const r2 = spawnSync(
       process.platform === 'win32' ? 'npm.cmd' : 'npm',
-      ['rebuild', 'better-sqlite3', '--build-from-source'],
+      ['rebuild', 'better-sqlite3'],
       {
         cwd: root,
         env,
@@ -421,9 +465,17 @@ if (nodeBin) chmodSync(nodeBin, 0o755)
 // 1) Prisma client
 run('npx', ['prisma', 'generate'])
 
+// Build-time DB is always synthetic and outside the checkout. This prevents
+// Next instrumentation or page collection from reading/migrating prisma/dev.db.
+run('npx', ['tsx', 'scripts/create-empty-db.ts', '--out', isolatedBuildDb])
+
 // 2) Next production build with standalone output
 // Same major/minor as sidecar (we fetch process.version) → ABI match
-run('npx', ['next', 'build'], { MIDOR_DESKTOP: '1' })
+run('npx', ['next', 'build', '--webpack'], {
+  MIDOR_DESKTOP: '1',
+  MIDOR_SKIP_MIGRATE: '1',
+  DATABASE_URL: `file:${isolatedBuildDb}`,
+})
 
 const standalone = join(root, '.next', 'standalone')
 if (!existsSync(standalone)) {
@@ -441,30 +493,38 @@ copyDir(standalone, outServer)
 copyDir(join(root, '.next', 'static'), join(outServer, '.next', 'static'))
 copyDir(join(root, 'public'), join(outServer, 'public'))
 copyDir(join(root, 'prisma'), join(outServer, 'prisma'))
-for (const name of ['dev.db', 'dev.db-journal', 'dev.db-shm', 'dev.db-wal']) {
-  rmSync(join(outServer, 'prisma', name), { force: true })
+const bundledPrismaDir = join(outServer, 'prisma')
+for (const name of readdirSync(bundledPrismaDir)) {
+  if (/\.db(?:-(?:journal|shm|wal))?$/.test(name)) {
+    rmSync(join(bundledPrismaDir, name), { force: true })
+  }
 }
 copyDir(join(root, 'app', 'generated'), join(outServer, 'app', 'generated'))
 
-// Plantilla DB limpia (solo schema) para instaladores — sin taxonomía del dev
-const emptyDb = join(root, 'prisma', 'empty.db')
-if (existsSync(emptyDb)) {
+// Plantilla DB limpia 0.1.8, generada en aislamiento: nunca copiar dev.db ni
+// otros DB locales/CI que puedan existir ignorados dentro de prisma/.
+console.log('\n=== Clean empty.db template (0.1.8) ===')
+if (existsSync(isolatedBuildDb)) {
   const destEmpty = join(outServer, 'prisma', 'empty.db')
-  cpSync(emptyDb, destEmpty)
-  console.log('  copied empty.db template for clean desktop installs')
+  cpSync(isolatedBuildDb, destEmpty)
+  console.log(
+    `  copied empty.db template (${statSyncSafe(isolatedBuildDb)} bytes, sha256=${sha256File(isolatedBuildDb)?.slice(0, 12)}…)`,
+  )
+} else {
+  console.error('ERROR: isolated empty.db missing after generation')
+  process.exit(1)
 }
 
-// Gift seed: encapsulate XAI key so first launch works without Settings paste.
-// Source (priority): MIDOR_BUNDLE_XAI_KEY → XAI_API_KEY env → .env.local
-// Opt-out: MIDOR_SKIP_GIFT_SEED=1
+// Gift seed is opt-in only. Ordinary/CI builds never read local credentials.
+// Source: MIDOR_BUNDLE_XAI_KEY exclusively. MIDOR_SKIP_GIFT_SEED=1 is an extra hard gate.
 writeGiftSeedSecrets(outServer)
 
 // Next standalone file tracing can pull src-tauri/ (incl. target/) into the
 // server tree — that balloons the .app to 10GB+. Always strip non-runtime junk.
 stripServerBloat(outServer)
 
-// 3b) Turbopack aliases as REAL copies (Tauri drops symlinks → Internal Server Error)
-console.log('\n=== Turbopack external aliases ===')
+// 3b) External aliases as REAL copies (Tauri drops symlinks → Internal Server Error)
+console.log('\n=== External package aliases ===')
 fixTurbopackExternalAliases(outServer)
 
 // 3c) Packages required by Prisma adapter / desktop runtime
@@ -480,15 +540,25 @@ if (nodeBin) {
 console.log('\n=== Materialize symlinks (Tauri-safe) ===')
 materializeAllSymlinks(outServer)
 
-writeFileSync(
-  join(outServer, 'MIDOR_DESKTOP.txt'),
-  `Midor desktop server bundle
+const sourceSha = resolveSourceSha()
+const emptySha = sha256File(join(outServer, 'prisma', 'empty.db'))
+const manifestBody = `Midor desktop server bundle
 builtAt=${new Date().toISOString()}
+SOURCE_SHA=${sourceSha}
 embedNode=${nodeVersion}
 buildHostNode=${process.version}
-sidecar=${nodeBin || 'none'}
-`,
-)
+sidecar=${nodeBin ? basename(nodeBin) : 'none'}
+emptyDbSha256=${emptySha || 'none'}
+schemaVersion=0.1.8
+`
+writeFileSync(join(outServer, 'MIDOR_DESKTOP.txt'), manifestBody)
+writeFileSync(join(outServer, 'SOURCE_SHA'), `${sourceSha}\n`)
+// Also mirror under resources root for easy inspection of the .app bundle
+const resourcesRoot = join(root, 'src-tauri', 'resources')
+mkdirSync(resourcesRoot, { recursive: true })
+writeFileSync(join(resourcesRoot, 'SOURCE_SHA'), `${sourceSha}\n`)
+writeFileSync(join(resourcesRoot, 'MIDOR_DESKTOP.txt'), manifestBody)
+console.log(`  SOURCE_SHA=${sourceSha}`)
 
 const pkgPath = join(outServer, 'package.json')
 if (existsSync(pkgPath)) {

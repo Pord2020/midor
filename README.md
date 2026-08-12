@@ -1,13 +1,21 @@
-# Midor Studio 0.1.7
+# Midor Studio 0.1.8
 
 Interfaz web del **Second Brain** (vault Obsidian). El Markdown es la fuente de verdad; SQLite es solo índice.
+
+## Changelog breve (0.1.8)
+
+- Onboarding guiado, Novedades y ayuda contextual por sección.
+- Learning Center, Semanario, importación oficial de X y MCP (ver `docs/releases/0.1.8.md`).
+- BYOK verificable con OpenAI, Anthropic/Claude, xAI/Grok o Google Gemini.
+- Migrador de arranque SQLite 0.1.7→0.1.8 con backup/recovery (`npm run db:migrate`).
+- CI de PR (`.github/workflows/pr-ci.yml`) y hygiene de release desktop (`SOURCE_SHA`, empty.db limpio).
 
 ## Módulos
 
 | Ruta | Función |
 |------|---------|
 | `/` | Cockpit (Preguntar · Feed · Capturar) |
-| `/ask` | Preguntas con citas a nodos (Anthropic, OpenAI-compatible o xAI) |
+| `/ask` | Preguntas con citas a nodos (OpenAI, Anthropic, xAI o Gemini) |
 | `/feed` | Feed de estudio (pasar / profundizar) |
 | `/paths` | Rutas de aprendizaje 2D |
 | `/paths/universe` | **Universo 3D** de prerequisitos (Three.js) |
@@ -16,14 +24,17 @@ Interfaz web del **Second Brain** (vault Obsidian). El Markdown es la fuente de 
 | `/import` | Capturar URLs + sync vault |
 | `/digest` | Semanario |
 | `/trending` | Tendencias por dominio |
+| `/novedades` | Cambios de la versión explicados para usuarios |
+| `/onboarding` | Configuración inicial verificable |
 
 ## Arranque
 
 ```bash
-cd /Users/witi/Documents/Midor/studio
+cd /ruta/al/repositorio/midor
 cp .env.example .env.local   # MIDOR_VAULT_PATH + proveedor elegido
 npm install
 npx prisma generate && npx prisma db push
+# o, desde 0.1.8: npm run db:migrate   # aditivo + meta schema_version
 npx tsx scripts/index-vault.ts
 npm run dev
 ```
@@ -54,6 +65,7 @@ npm run dev                 # https://midor.localhost  (o :1355)
 
 ```bash
 npm run test:unit
+npm run test:migrate
 npx tsc --noEmit
 npx eslint app components hooks lib scripts proxy.ts instrumentation.ts next.config.ts prisma.config.ts --no-error-on-unmatched-pattern
 npx playwright test tests --reporter=list
@@ -77,8 +89,11 @@ Second Brain (Markdown SSOT)
 - `docs/agents/` — roles y stack
 - `docs/backlog/BACKLOG.md` — backlog
 - `docs/adr/` — decisiones
-- `docs/ops/DATABASE.md` — Prisma / db push
+- `docs/ops/DATABASE.md` — Prisma / migrador 0.1.7→0.1.8 / db push
+- `docs/ops/AI-PROVIDERS.md` — BYOK, facturación real y paridad de formatos
 - `docs/audits/2026-08-04-auditoria-integral-v0.1.6.md` — auditoría base, evidencia y backlog
+- `docs/audits/v0.1.8-agent-migrate.md` — evidencia migrador / CI / release hygiene
+- `docs/releases/0.1.8.md` — notas de release 0.1.8
 - `docs/releases/0.1.7.md` — cambios de seguridad, pruebas y procedimiento de publicación
 - `docs/qa/MANUAL-QA.md` — matriz manual, funcional, resiliencia y release gate
 

@@ -6,6 +6,7 @@ import { getActiveModel, getProvider } from '@/lib/settings'
 import { extractKeywords } from '@/lib/search-utils'
 import { getCliAvailability, claudePrompt, modelNameToCliAlias } from '@/lib/claude-cli-auth'
 import { getCodexCliAvailability, codexPrompt } from '@/lib/codex-cli'
+import { providerApiKeySetting } from '@/lib/provider-config'
 
 // ─── Cache ────────────────────────────────────────────────────────────────────
 interface CacheEntry { results: unknown; expiresAt: number }
@@ -23,25 +24,15 @@ function setCache(key: string, results: unknown): void {
   searchCache.set(key, { results, expiresAt: Date.now() + CACHE_TTL_MS })
 }
 
-// ─── Module-level caches (avoid DB roundtrips on every search) ────────────────
-let _apiKey: string | null = null
-let _apiKeyExpiry = 0
+// ─── Module-level taxonomy cache ─────────────────────────────────────────────
 let _categoriesCache: { slug: string; name: string; description: string | null }[] | null = null
 let _categoriesCacheExpiry = 0
 
 async function getDbApiKey(): Promise<string> {
-  if (_apiKey !== null && Date.now() < _apiKeyExpiry) return _apiKey
   const provider = await getProvider()
-  const keyName = provider === 'openai'
-    ? 'openaiApiKey'
-    : provider === 'xai'
-      ? 'xaiApiKey'
-      : 'anthropicApiKey'
+  const keyName = providerApiKeySetting(provider)
   const setting = await prisma.setting.findUnique({ where: { key: keyName } })
-  const fromDb = setting?.value?.trim() ?? ''
-  _apiKey = fromDb
-  _apiKeyExpiry = Date.now() + 60_000
-  return _apiKey
+  return setting?.value?.trim() ?? ''
 }
 async function getAllCategories() {
   if (_categoriesCache && Date.now() < _categoriesCacheExpiry) return _categoriesCache
@@ -359,7 +350,7 @@ Constraints:
       : { matches: [], explanation: 'No results found.' }
   }
 
-  // Try CLI first (works with ChatGPT OAuth), then fall back to SDK
+  // Optional local CLI bridge (disabled unless explicitly enabled), then SDK.
   let cliSucceeded = false
   if (provider === 'openai' && await getCodexCliAvailability()) {
     try {
@@ -382,7 +373,7 @@ Constraints:
 
   if (!cliSucceeded) {
     if (!client) {
-      return NextResponse.json({ error: 'No CLI available and no API key configured. Add an API key in Settings or install Codex/Claude CLI.' }, { status: 400 })
+      return NextResponse.json({ error: 'No API key configured for the active provider. Add it in Settings.' }, { status: 400 })
     }
     try {
       const response = await client.createMessage({

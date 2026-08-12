@@ -77,6 +77,8 @@ function AddCategoryModal({ open, onClose, onAdd }: AddCategoryModalProps) {
               </Dialog.Description>
             </div>
             <button
+              type="button"
+              aria-label="Cerrar formulario de nueva categoría"
               onClick={handleClose}
               className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 transition-colors"
             >
@@ -126,7 +128,7 @@ function AddCategoryModal({ open, onClose, onAdd }: AddCategoryModalProps) {
             <div>
               <label className="block text-sm font-medium text-zinc-300 mb-1.5">
                 Descripción{' '}
-                <span className="text-zinc-600 font-normal">(opcional)</span>
+                <span className="text-zinc-400 font-normal">(opcional)</span>
               </label>
               <textarea
                 value={description}
@@ -192,7 +194,7 @@ function CategoryDisplayCard({ category }: CategoryDisplayCardProps) {
         {category.description ? (
           <p className="text-sm text-zinc-400 leading-relaxed line-clamp-2 mb-4">{category.description}</p>
         ) : (
-          <p className="text-sm text-zinc-600 italic mb-4">Sin descripción</p>
+          <p className="text-sm text-zinc-400 italic mb-4">Sin descripción</p>
         )}
 
         <div className="flex items-center justify-between">
@@ -277,7 +279,7 @@ export default function CategoriesPage() {
         </div>
         <button
           onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--apple-blue)] hover:brightness-110 text-[var(--apple-label)] text-sm font-medium transition-colors shadow-lg shadow-indigo-500/20"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-sm font-medium transition-colors shadow-lg shadow-blue-950/30"
         >
           <Plus size={16} />
           Agregar categoría

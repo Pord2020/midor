@@ -4,9 +4,34 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import JSZip from 'jszip'
-import { extractXlsxText, writeVaultNote } from './document-extract'
+import { detectKind, extractTextFromBuffer, extractXlsxText, writeVaultNote } from './document-extract'
 
 const tempDirs: string[] = []
+
+function minimalTextPdf(text: string): Buffer {
+  const escaped = text.replace(/([\\()])/g, '\\$1')
+  const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = [0]
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(pdf))
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+  })
+  const xrefOffset = Buffer.byteLength(pdf)
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (const offset of offsets.slice(1)) {
+    pdf += `${String(offset).padStart(10, '0')} 00000 n \n`
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+  return Buffer.from(pdf, 'latin1')
+}
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
@@ -39,6 +64,52 @@ describe('writeVaultNote', () => {
 })
 
 describe('extractTextFromBuffer', () => {
+  it('supports the complete documented format list', () => {
+    assert.equal(detectKind('nota.txt'), 'txt')
+    assert.equal(detectKind('nota.md'), 'md')
+    assert.equal(detectKind('nota.pdf'), 'pdf')
+    assert.equal(detectKind('nota.docx'), 'docx')
+    assert.equal(detectKind('nota.pptx'), 'pptx')
+    assert.equal(detectKind('nota.xlsx'), 'xlsx')
+    assert.equal(detectKind('nota.exe'), 'unknown')
+  })
+
+  it('extracts txt and markdown as bounded UTF-8 source text', async () => {
+    const txt = await extractTextFromBuffer(Buffer.from('Fuente de texto'), 'fuente.txt')
+    const md = await extractTextFromBuffer(Buffer.from('# Fuente\n\nContenido'), 'fuente.md')
+    assert.deepEqual({ kind: txt.kind, text: txt.text, asMarkdown: txt.asMarkdown }, {
+      kind: 'txt', text: 'Fuente de texto', asMarkdown: false,
+    })
+    assert.equal(md.kind, 'md')
+    assert.match(md.text, /Contenido/)
+    assert.equal(md.asMarkdown, true)
+  })
+
+  it('extracts a minimal DOCX and PPTX before the shared AI provider boundary', async () => {
+    const docx = new JSZip()
+    docx.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    docx.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    docx.file('word/document.xml', '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Documento de aprendizaje</w:t></w:r></w:p></w:body></w:document>')
+    const docResult = await extractTextFromBuffer(await docx.generateAsync({ type: 'nodebuffer' }), 'fuente.docx')
+    assert.equal(docResult.kind, 'docx')
+    assert.match(docResult.text, /Documento de aprendizaje/)
+
+    const pptx = new JSZip()
+    pptx.file('ppt/slides/slide1.xml', '<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><a:t>Idea en diapositiva</a:t></p:cSld></p:sld>')
+    const pptResult = await extractTextFromBuffer(await pptx.generateAsync({ type: 'nodebuffer' }), 'fuente.pptx')
+    assert.equal(pptResult.kind, 'pptx')
+    assert.match(pptResult.text, /Diapositiva 1[\s\S]*Idea en diapositiva/)
+  })
+
+  it('extracts selectable text from a valid PDF', async () => {
+    const result = await extractTextFromBuffer(
+      minimalTextPdf('Fuente PDF de aprendizaje'),
+      'fuente.pdf',
+    )
+    assert.equal(result.kind, 'pdf')
+    assert.match(result.text, /Fuente PDF de aprendizaje/)
+  })
+
   it('extracts shared strings, inline strings and formulas from a bounded xlsx', async () => {
     const zip = new JSZip()
     zip.file(
