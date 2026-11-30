@@ -4,7 +4,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import JSZip from 'jszip'
-import { detectKind, extractTextFromBuffer, extractXlsxText, writeVaultNote } from './document-extract'
+import {
+  assertOoxmlArchiveLimits,
+  detectKind,
+  extractTextFromBuffer,
+  extractXlsxText,
+  OOXML_LIMITS,
+  writeVaultNote,
+} from './document-extract'
 
 const tempDirs: string[] = []
 
@@ -136,5 +143,48 @@ describe('extractTextFromBuffer', () => {
     assert.match(text, /## Datos/)
     assert.match(text, /Nombre,Valor/)
     assert.match(text, /"Hola, mundo","=SUM\(1,2\)"/)
+  })
+})
+
+describe('OOXML resource limits', () => {
+  it('rejects an archive with too many parts before any extractor runs', () => {
+    const files = Object.fromEntries(
+      Array.from({ length: OOXML_LIMITS.entries + 1 }, (_, index) => [
+        `word/part-${index}.xml`,
+        { dir: false, _data: { compressedSize: 1, uncompressedSize: 1 } },
+      ]),
+    )
+    assert.throws(
+      () => assertOoxmlArchiveLimits({ files } as unknown as JSZip),
+      /demasiadas partes/,
+    )
+  })
+
+  it('rejects zip-bomb expansion and oversized expanded parts', () => {
+    const explosive = {
+      files: {
+        'word/document.xml': {
+          dir: false,
+          _data: { compressedSize: 1, uncompressedSize: OOXML_LIMITS.expansionRatio + 1 },
+        },
+      },
+    }
+    assert.throws(
+      () => assertOoxmlArchiveLimits(explosive as unknown as JSZip),
+      /expansión insegura/,
+    )
+
+    const oversized = {
+      files: {
+        'word/document.xml': {
+          dir: false,
+          _data: { compressedSize: OOXML_LIMITS.entryUncompressedBytes, uncompressedSize: OOXML_LIMITS.entryUncompressedBytes + 1 },
+        },
+      },
+    }
+    assert.throws(
+      () => assertOoxmlArchiveLimits(oversized as unknown as JSZip),
+      /demasiado grande/,
+    )
   })
 })

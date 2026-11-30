@@ -12,7 +12,10 @@
 ## Configuración
 
 1. Crear app en el [Portal de Desarrolladores](https://developer.x.com/en/portal/dashboard).
-2. Callback exacto: `http://localhost:3456/api/import/x-oauth/callback` (o el origin de Midor).
+2. En la app desktop, callback exacto:
+   `http://127.0.0.1:3456/api/import/x-oauth/callback`. No lo reemplaces por
+   `localhost`: X compara el URI completo y Midor navega explícitamente al IP
+   loopback. En desarrollo web, copia el origin exacto que muestra Ajustes.
 3. En **Configuración → X OAuth 2.0**:
    - Guardar Client ID (y secret si aplica; nunca al navegador en runtime de authorize).
    - **Conectar X** → flujo PKCE.

@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'child_process'
 import { promisify } from 'util'
+import { reserveUsage } from './usage-budget'
 
 const execFileAsync = promisify(execFile)
 
@@ -8,6 +9,7 @@ export type CliModelAlias = 'haiku' | 'sonnet' | 'opus'
 export interface ClaudeCliOptions {
   model?: CliModelAlias
   timeoutMs?: number
+  maxOutputTokens?: number
 }
 
 /**
@@ -65,7 +67,12 @@ export async function claudePrompt(
   if (process.env.MIDOR_ENABLE_EXPERIMENTAL_CLI !== '1') {
     return { success: false, error: 'Experimental Claude CLI bridge is disabled.' }
   }
-  const { model, timeoutMs = 120_000 } = options
+  const { model, timeoutMs = 120_000, maxOutputTokens = 4096 } = options
+
+  // CLI subscriptions are still a finite external resource. Reserve before
+  // invoking the process so every productive AI transport shares one budget.
+  await reserveUsage('ai_requests', 1, 'claude-cli')
+  await reserveUsage('ai_output_tokens', maxOutputTokens, 'claude-cli')
 
   // Prompt-only bridge: no Claude Code filesystem or shell tools are exposed.
   const args = ['-p', '--output-format', 'json', '--tools', '']

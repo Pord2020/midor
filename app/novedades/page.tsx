@@ -12,6 +12,17 @@ import {
 
 const novedades = [
   {
+    title: 'Tus límites, tus credenciales, tus respaldos',
+    description:
+      'Midor separa las claves de IA de la base que respaldas, pone topes diarios al consumo externo y crea copias verificadas de la base local cada día.',
+    detail:
+      'Si alcanzas un límite, Midor se detiene con un aviso claro. Puedes cambiar los topes y restaurar un respaldo con el procedimiento documentado.',
+    href: '/settings',
+    action: 'Revisar seguridad y proveedor',
+    icon: ShieldCheck,
+    color: 'var(--apple-green)',
+  },
+  {
     title: 'Empieza con todo conectado',
     description:
       'La primera instalación te guía para elegir tu nombre y proveedor, conectar un vault real de Obsidian, añadir tu primera fuente y hacer una pregunta basada en ella.',
@@ -83,7 +94,7 @@ export default function NovedadesPage() {
         <header className="midor-page-hero">
           <p className="midor-section-label" style={{ color: 'var(--apple-blue)' }}>
             <Sparkles size={14} strokeWidth={1.75} aria-hidden />
-            Versión 0.1.8
+            Versión 0.1.9
           </p>
           <h1 className="midor-title">Novedades de Midor</h1>
           <p className="midor-subtitle">
@@ -149,8 +160,8 @@ export default function NovedadesPage() {
                 Una actualización que cuida tus datos
               </h2>
               <p className="mt-1 text-sm leading-6 text-[var(--apple-label-secondary)]">
-                Al actualizar desde 0.1.7, Midor crea un respaldo local antes de adaptar su base de
-                datos. Tus credenciales y tu contenido siguen almacenados en tu equipo.
+                Midor crea respaldos locales verificados, conserva las últimas 14 copias y mantiene
+                las credenciales fuera de la base. Tu contenido sigue en tu equipo y en tu vault.
               </p>
             </div>
           </div>

@@ -85,7 +85,7 @@ describe('onboarding provider persistence boundary', () => {
     assert.deepEqual(rows, [])
   })
 
-  it('tests exactly once then atomically persists each supported BYOK provider', async () => {
+  it('tests exactly once and persists BYOK outside SQLite', async () => {
     const providers = ['openai', 'anthropic', 'xai', 'gemini'] as const
     for (const provider of providers) {
       const beforeCalls = upstreamCalls
@@ -101,8 +101,31 @@ describe('onboarding provider persistence boundary', () => {
       )
       inspect.close()
       assert.equal(settings.get('aiProvider'), provider)
-      assert.equal(settings.get(`${provider === 'anthropic' ? 'anthropic' : provider}ApiKey`), apiKey)
+      assert.equal(settings.has(`${provider === 'anthropic' ? 'anthropic' : provider}ApiKey`), false)
+      const envKey = provider === 'anthropic' ? 'ANTHROPIC_API_KEY'
+        : provider === 'openai' ? 'OPENAI_API_KEY'
+          : provider === 'xai' ? 'XAI_API_KEY'
+            : 'GEMINI_API_KEY'
+      const secretFile = fs.readFileSync(path.join(appData, 'secrets.env'), 'utf8')
+      assert.match(secretFile, new RegExp(`^${envKey}=${JSON.stringify(apiKey).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'))
       assert.match(settings.get('onboardingProviderVerified') ?? '', new RegExp(`^v1:${provider}:`))
     }
+  })
+
+  it('migrates a legacy SQLite credential by copy, verify, then delete', async () => {
+    const legacy = 'synthetic-oauth-secret-never-real'
+    const write = new Database(dbPath)
+    write.prepare(`INSERT OR REPLACE INTO Setting (key, value) VALUES (?, ?)`).run('x_oauth_client_secret', legacy)
+    write.close()
+    delete process.env.X_OAUTH_CLIENT_SECRET
+
+    const { migrateLegacySettingsSecrets, parseEnvFile } = await import('@/lib/desktop-secrets')
+    assert.equal(await migrateLegacySettingsSecrets(), 1)
+
+    const inspect = new Database(dbPath, { readonly: true })
+    assert.equal(inspect.prepare(`SELECT value FROM Setting WHERE key=?`).get('x_oauth_client_secret'), undefined)
+    inspect.close()
+    const stored = parseEnvFile(fs.readFileSync(path.join(appData, 'secrets.env'), 'utf8'))
+    assert.equal(stored.X_OAUTH_CLIENT_SECRET, legacy)
   })
 })

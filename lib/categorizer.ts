@@ -4,7 +4,7 @@ import { getCliAvailability, claudePrompt, modelNameToCliAlias } from '@/lib/cla
 import { getCodexCliAvailability, codexPrompt } from '@/lib/codex-cli'
 import { getActiveModel, getProvider } from '@/lib/settings'
 import { AIClient, resolveAIClient } from '@/lib/ai-client'
-import { providerApiKeySetting } from '@/lib/provider-config'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 
 const BATCH_SIZE = 20
 
@@ -245,15 +245,15 @@ export async function categorizeBatch(
   // Optional local CLI bridge (disabled unless explicitly enabled).
   if (provider === 'openai') {
     if (await getCodexCliAvailability()) {
-      const result = await codexPrompt(prompt, { timeoutMs: 60_000 })
+      const result = await codexPrompt(prompt, { timeoutMs: 60_000, maxOutputTokens: 2048 })
       if (result.success && result.data) {
         try {
           return parseCategorizationResponse(result.data, new Set(allSlugs))
         } catch (parseErr) {
-          console.warn('[categorize] Codex CLI response parse failed, falling back to SDK:', parseErr)
+          console.warn(`[categorize] Codex CLI response parse failed: ${redactDiagnostic(parseErr)}`)
         }
       } else {
-        console.warn('[categorize] Codex CLI failed, falling back to SDK:', result.error)
+        console.warn(`[categorize] Codex CLI failed: ${redactDiagnostic(result.error)}`)
       }
     }
   } else if (provider === 'anthropic') {
@@ -261,15 +261,15 @@ export async function categorizeBatch(
       const model = await getActiveModel()
       const cliModel = modelNameToCliAlias(model)
 
-      const result = await claudePrompt(prompt, { model: cliModel, timeoutMs: 60_000 })
+      const result = await claudePrompt(prompt, { model: cliModel, timeoutMs: 60_000, maxOutputTokens: 2048 })
       if (result.success && result.data) {
         try {
           return parseCategorizationResponse(result.data, new Set(allSlugs))
         } catch (parseErr) {
-          console.warn('[categorize] CLI response parse failed, falling back to SDK:', parseErr)
+          console.warn(`[categorize] CLI response parse failed: ${redactDiagnostic(parseErr)}`)
         }
       } else {
-        console.warn('[categorize] CLI failed, falling back to SDK:', result.error)
+        console.warn(`[categorize] CLI failed: ${redactDiagnostic(result.error)}`)
       }
     }
   }
@@ -403,12 +403,10 @@ export async function categorizeAll(
   }
 
   // Resolve auth once — avoids re-resolving inside every batch call
-  const provider = await getProvider()
-  const keyName = providerApiKeySetting(provider)
-  const apiKeySetting = await prisma.setting.findUnique({ where: { key: keyName } })
+  await getProvider()
   let client: AIClient | null = null
   try {
-    client = await resolveAIClient({ dbKey: apiKeySetting?.value })
+    client = await resolveAIClient()
   } catch {
     // CLI might still work — client stays null
   }
@@ -446,7 +444,7 @@ export async function categorizeAll(
         const results = await categorizeBatch(batch, client, categoryDescriptions, allSlugs)
         await writeCategoryResults(results)
       } catch (err) {
-        console.error(`Error categorizing batch at index ${i}:`, err)
+        console.error(`[categorize] batch index=${i} ${redactDiagnostic(err)}`)
       }
       done = Math.min(i + BATCH_SIZE, total)
       onProgress?.(done, total)
@@ -474,7 +472,7 @@ export async function categorizeAll(
         const results = await categorizeBatch(batch, client, categoryDescriptions, allSlugs)
         await writeCategoryResults(results)
       } catch (err) {
-        console.error('Error categorizing batch:', err)
+        console.error(`[categorize] batch failed ${redactDiagnostic(err)}`)
       }
 
       done += rows.length

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
 import { computeSimilarities } from '@/lib/similarity'
 import type { SimilarityInput } from '@/lib/similarity'
+import { internalApiError } from '@/lib/api-error'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -125,10 +126,6 @@ export async function GET(_request: NextRequest, { params }: Params): Promise<Ne
 
     return NextResponse.json({ similar: formatted })
   } catch (err) {
-    console.error('[similar GET] error:', err)
-    return NextResponse.json(
-      { error: `Failed to compute similar bookmarks: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.similar.get', err, 'No se pudieron calcular los marcadores similares.')
   }
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 export async function GET(): Promise<NextResponse> {
   try {
@@ -56,9 +57,6 @@ export async function GET(): Promise<NextResponse> {
 
     return NextResponse.json({ reminders: formatted })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch due reminders' },
-      { status: 500 }
-    )
+    return internalApiError('reminders.due.get', err, 'No se pudieron cargar los recordatorios pendientes.')
   }
 }

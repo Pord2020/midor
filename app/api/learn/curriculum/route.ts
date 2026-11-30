@@ -4,6 +4,7 @@ import {
   generateCurriculum,
   getCurriculumForBookmark,
 } from '@/lib/learning/curriculum'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -44,10 +45,6 @@ export async function POST(req: NextRequest) {
     const curriculum = await generateCurriculum(body.bookmarkId, { force: !!body.force })
     return NextResponse.json({ curriculum })
   } catch (e) {
-    console.error('[learn/curriculum]', e)
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('learn.curriculum.post', e, 'No se pudo completar la operación de aprendizaje.')
   }
 }

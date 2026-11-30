@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  assertSafeFamilyKey,
   findCycles,
   validateEdges,
   validatePathSteps,
@@ -58,5 +59,22 @@ describe('learning validators', () => {
       new Set(['n1', 'n2', 'n3']),
     )
     assert.equal(issues.length, 0)
+  })
+
+  it('accepts stable and legacy family keys but rejects path fragments', () => {
+    for (const valid of ['path_0123456789abcdef', 'legacy-family_2026', 'f']) {
+      assert.doesNotThrow(() => assertSafeFamilyKey(valid))
+    }
+    for (const invalid of [
+      '../escape',
+      '..\\escape',
+      '/absolute',
+      'family/key',
+      'familia-ñ',
+      '',
+      'a'.repeat(97),
+    ]) {
+      assert.throws(() => assertSafeFamilyKey(invalid), /familyKey inválido/)
+    }
   })
 })

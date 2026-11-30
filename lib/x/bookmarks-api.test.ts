@@ -297,6 +297,7 @@ describe('X bookmarks API', () => {
         accessToken: 'token',
         userId: 'user/with slash',
         maxResults: 999,
+        fetchImpl: globalThis.fetch,
       })
       assert.deepEqual(result.tweets, [])
       assert.equal(result.resultCount, 0)

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 type Params = { params: Promise<{ slug: string }> }
 
@@ -78,10 +79,6 @@ export async function GET(_request: NextRequest, { params }: Params): Promise<Ne
       return NextResponse.json({ error: 'Colección compartida no encontrada' }, { status: 404 })
     }
 
-    console.error('[shared GET] error:', err)
-    return NextResponse.json(
-      { error: 'No se pudo abrir la colección compartida.' },
-      { status: 500 }
-    )
+    return internalApiError('shared.get', err, 'No se pudo abrir la colección compartida.')
   }
 }

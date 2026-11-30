@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
 import { analyzeBatch } from '@/lib/vision-analyzer'
 import { AIClient, resolveAIClient } from '@/lib/ai-client'
-import { getProvider } from '@/lib/settings'
-import { providerApiKeySetting } from '@/lib/provider-config'
 
 // GET: returns progress stats
 export async function GET(): Promise<NextResponse> {
@@ -24,14 +22,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     // use default
   }
 
-  const provider = await getProvider()
-  const keyName = providerApiKeySetting(provider)
-  const setting = await prisma.setting.findUnique({ where: { key: keyName } })
-  const dbKey = setting?.value?.trim()
-
   let client: AIClient | null = null
   try {
-    client = await resolveAIClient({ dbKey })
+    client = await resolveAIClient()
   } catch {
     // SDK not available — will use CLI path for vision
   }

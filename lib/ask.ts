@@ -14,7 +14,10 @@ import {
   resolveAnthropicClient,
 } from '@/lib/claude-cli-auth'
 import { resolveResources, type LinkedResource } from '@/lib/resource'
-import { providerApiKeySetting, type ConfiguredAIProvider } from '@/lib/provider-config'
+import { type ConfiguredAIProvider } from '@/lib/provider-config'
+import { readProviderSecret } from '@/lib/desktop-secrets'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
+import { reserveUsage } from '@/lib/usage-budget'
 
 const SELECT = {
   id: true,
@@ -376,9 +379,7 @@ export async function retrieveNodes(question: string): Promise<NodeRow[]> {
 async function resolveProviderKey(
   provider: ConfiguredAIProvider,
 ): Promise<string | undefined> {
-  const keyName = providerApiKeySetting(provider)
-  const row = await prisma.setting.findUnique({ where: { key: keyName } })
-  return row?.value?.trim() || undefined
+  return readProviderSecret(provider)
 }
 
 const encoder = new TextEncoder()
@@ -527,6 +528,8 @@ Sintetiza con conexiones y citas. Prioriza utilidad.`
           try {
             const dbKey = await resolveProviderKey('anthropic')
             const client = resolveAnthropicClient({ dbKey: dbKey ?? '' })
+            await reserveUsage('ai_requests', 1, 'anthropic-stream')
+            await reserveUsage('ai_output_tokens', askMaxTokens(), 'anthropic-stream')
             const sdkStream = client.messages.stream({
               model,
               max_tokens: askMaxTokens(),
@@ -543,7 +546,7 @@ Sintetiza con conexiones y citas. Prioriza utilidad.`
             }
             streamed = true
           } catch (sdkErr) {
-            console.warn('[ask] Anthropic stream failed:', sdkErr)
+            console.warn(`[ask] Anthropic stream failed ${redactDiagnostic(sdkErr)}`)
           }
         }
 
@@ -552,13 +555,14 @@ Sintetiza con conexiones y citas. Prioriza utilidad.`
             const result = await claudePrompt(fullPrompt, {
               model: modelNameToCliAlias(model),
               timeoutMs: 90_000,
+              maxOutputTokens: askMaxTokens(),
             })
             if (result.success && result.data) {
               onDelta(result.data)
               streamed = true
             }
           } catch (cliErr) {
-            console.warn('[ask] CLI fallback failed:', cliErr)
+            console.warn(`[ask] CLI fallback failed ${redactDiagnostic(cliErr)}`)
           }
         }
 
@@ -585,7 +589,7 @@ Sintetiza con conexiones y citas. Prioriza utilidad.`
               streamed = true
             }
           } catch (fallbackErr) {
-            console.error('[ask] AI failed:', fallbackErr)
+            console.error(`[ask] AI failed ${redactDiagnostic(fallbackErr)}`)
             const message = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)
             onDelta(aiAbort.signal.aborted
               ? 'La respuesta tardó demasiado. Prueba con un modelo Flash o reduce la pregunta.'
@@ -636,7 +640,7 @@ Sintetiza con conexiones y citas. Prioriza utilidad.`
         sendEvent(controller, 'resources', linkedResources)
         sendEvent(controller, 'done', '')
       } catch (err) {
-        console.error('[ask] Stream error:', err)
+        console.error(`[ask] stream failed ${redactDiagnostic(err)}`)
         sendEvent(controller, 'delta', 'Ocurrió un error inesperado.')
         sendEvent(controller, 'done', '')
       } finally {

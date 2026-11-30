@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { internalApiError } from '@/lib/api-error'
 import { indexVault, isIndexRunning } from '@/lib/vault-indexer'
 import { resolveAllowedVaultPath } from '@/lib/vault-paths'
 
@@ -25,11 +26,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const stats = await indexVault(resolved.path)
     return NextResponse.json({ success: true, partial: stats.errors.length > 0, ...stats })
   } catch (err) {
-    console.error('Vault index error:', err)
-    return NextResponse.json(
-      { error: `Index failed: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 },
-    )
+    return internalApiError('vault.sync', err, 'No pudimos indexar el vault.')
   }
 }
 

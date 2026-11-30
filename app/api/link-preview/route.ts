@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import dns from 'node:dns/promises'
-import net from 'node:net'
+import { internalApiError } from '@/lib/api-error'
+import { fetchPublicBuffer, resolvePublicUrl, SafeFetchError } from '@/lib/safe-fetch'
+import { reserveUsage } from '@/lib/usage-budget'
 
 export const runtime = 'nodejs'
 
@@ -10,36 +11,6 @@ const CACHE_HEADERS = {
 
 const BROWSER_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-
-function isPrivateIp(raw: string): boolean {
-  const ip = raw.toLowerCase().replace(/^\[|\]$/g, '')
-  if (ip.startsWith('::ffff:')) return isPrivateIp(ip.slice('::ffff:'.length))
-  if (net.isIPv4(ip)) {
-    const octets = ip.split('.').map(Number)
-    const [a, b] = octets
-    return a === 0 || a === 10 || a === 127 || a === 169 && b === 254 ||
-      a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168
-  }
-  if (net.isIPv6(ip)) {
-    return ip === '::1' || ip === '::' || ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')
-  }
-  return true
-}
-
-/** Resolve and block private/loopback addresses to prevent SSRF. */
-async function isPrivateUrl(raw: string): Promise<boolean> {
-  try {
-    const { protocol, hostname } = new URL(raw)
-    if (protocol !== 'http:' && protocol !== 'https:') return true
-    const normalizedHostname = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-    if (normalizedHostname === 'localhost' || normalizedHostname.endsWith('.localhost')) return true
-    if (net.isIP(normalizedHostname)) return isPrivateIp(normalizedHostname)
-    const addresses = await dns.lookup(normalizedHostname, { all: true, verbatim: true })
-    return addresses.length === 0 || addresses.some(({ address }) => isPrivateIp(address))
-  } catch {
-    return true // malformed URL
-  }
-}
 
 /** For JS-rendered platforms that can't be scraped, derive a human-readable title */
 function syntheticTitle(finalUrl: string, siteName: string): string {
@@ -83,6 +54,10 @@ function decodeHtmlEntities(str: string): string {
 async function fetchXArticlePreview(tweetId: string): Promise<{
   title: string; description: string; image: string; siteName: string; domain: string; url: string
 } | null> {
+  // Syndication is still a metered external X request. Reserve before the
+  // network call so an exhausted budget fails closed rather than silently
+  // degrading into an unbounded paid request.
+  await reserveUsage('x_api_requests', 1, 'x-link-preview-syndication')
   try {
     const res = await fetch(
       `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=x`,
@@ -148,10 +123,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'url required' }, { status: 400 })
   }
 
-  if (await isPrivateUrl(url)) {
-    return NextResponse.json({ error: 'Invalid URL' }, { status: 400 })
-  }
-
   // Also accept an optional tweetId param for X article enrichment
   const rawTweetId = request.nextUrl.searchParams.get('tweetId')
   const tweetId = rawTweetId && /^\d+$/.test(rawTweetId) ? rawTweetId : null
@@ -164,51 +135,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         'Accept-Language': 'en-US,en;q=0.9',
         'Cache-Control': 'no-cache',
       },
-      redirect: 'manual' as const,
-      signal: AbortSignal.timeout(10000),
     }
-
-    let currentUrl = url
-    let res!: Response
-    for (let redirects = 0; redirects <= 5; redirects += 1) {
-      if (await isPrivateUrl(currentUrl)) {
-        return NextResponse.json({ error: 'Invalid URL' }, { status: 400 })
-      }
-      res = await fetch(currentUrl, fetchOptions)
-      if (![301, 302, 303, 307, 308].includes(res.status)) break
-      const location = res.headers.get('location')
-      if (!location || redirects === 5) {
-        return NextResponse.json({ error: 'Too many redirects' }, { status: 502 })
-      }
-      currentUrl = new URL(location, currentUrl).toString()
-    }
-
-    if (!res.ok) {
-      return NextResponse.json({ error: `HTTP ${res.status}` }, { status: 502 })
-    }
-
-    // Keep the final destination check even though redirects are manual.
-    if (await isPrivateUrl(currentUrl)) {
-      return NextResponse.json({ error: 'Invalid URL' }, { status: 400 })
-    }
-
-    // Only read first 50KB — enough for head tags
-    const reader = res.body?.getReader()
-    if (!reader) return NextResponse.json({ error: 'no body' }, { status: 502 })
-
-    let html = ''
-    let bytes = 0
-    while (bytes < 50_000) {
-      const { done, value } = await reader.read()
-      if (done) break
-      html += new TextDecoder().decode(value)
-      bytes += value.length
-      // Stop once we've passed </head>
-      if (html.includes('</head>')) break
-    }
-    reader.cancel().catch(() => {})
-
-    let finalUrl = currentUrl
+    const page = await fetchPublicBuffer(url, {
+      maxBytes: 256 * 1024,
+      timeoutMs: 10_000,
+      maxRedirects: 5,
+      headers: fetchOptions.headers,
+    })
+    const html = page.body.subarray(0, 50_000).toString('utf8')
+    let finalUrl = page.finalUrl
 
     // t.co with a browser UA returns a 200 JS-redirect page; the destination URL
     // appears in the <title> tag.  Detect this and use the real destination URL.
@@ -218,7 +153,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       titleTagText.match(/^https?:\/\//) &&
       (() => { try { return new URL(finalUrl).hostname.includes('t.co') } catch { return false } })()
     ) {
-      if (await isPrivateUrl(titleTagText)) {
+      try {
+        await resolvePublicUrl(titleTagText)
+      } catch {
         return NextResponse.json({ error: 'Invalid URL' }, { status: 400 })
       }
       finalUrl = titleTagText
@@ -232,11 +169,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     // X article pages (and many X URLs) are JS-rendered — OG scraping returns
     // nothing useful. Try the syndication API first for any X URL when we have a tweetId.
-    if (isXDomain && tweetId) {
-      const articleData = await fetchXArticlePreview(tweetId)
-      if (articleData) {
-        return NextResponse.json(articleData, { headers: CACHE_HEADERS })
-      }
+    const articleData = isXDomain && tweetId
+      ? await fetchXArticlePreview(tweetId)
+      : null
+    if (articleData) {
+      return NextResponse.json(articleData, { headers: CACHE_HEADERS })
     }
 
     const title = extractMeta(
@@ -268,14 +205,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:site_name["']/i,
     )
 
-    // If OG scrape returned poor results for an X URL, try syndication as fallback
-    if (isXDomain && tweetId && !image && (!title || /^(Article on X|View on X|post \/ X|X)$/i.test(title))) {
-      const articleData = await fetchXArticlePreview(tweetId)
-      if (articleData) {
-        return NextResponse.json(articleData, { headers: CACHE_HEADERS })
-      }
-    }
-
     const resolvedTitle = title || syntheticTitle(finalUrl, siteName)
 
     return NextResponse.json(
@@ -283,7 +212,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       { headers: CACHE_HEADERS },
     )
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'preview failed'
-    return NextResponse.json({ error: msg }, { status: 502, headers: CACHE_HEADERS })
+    if (err instanceof SafeFetchError && (err.code === 'invalid_url' || err.code === 'blocked_address')) {
+      return NextResponse.json({ error: 'Invalid URL' }, { status: 400 })
+    }
+    return internalApiError('link-preview', err, 'No pudimos obtener la vista previa.', 502)
   }
 }

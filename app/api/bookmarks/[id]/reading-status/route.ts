@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 export async function GET(
   _request: NextRequest,
@@ -22,10 +23,7 @@ export async function GET(
       queuedAt: bookmark.queuedAt?.toISOString() ?? null,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch reading status' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.reading-status.get', err, 'No se pudo cargar el estado de lectura.')
   }
 }
 
@@ -73,9 +71,6 @@ export async function PUT(
       queuedAt: updated.queuedAt?.toISOString() ?? null,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to update reading status' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.reading-status.put', err, 'No se pudo actualizar el estado de lectura.')
   }
 }

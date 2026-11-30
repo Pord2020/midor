@@ -1,5 +1,6 @@
 import JSZip from 'jszip'
 import prisma from '@/lib/db'
+import { fetchPublicBuffer } from '@/lib/safe-fetch'
 
 interface BookmarkRow {
   id: string
@@ -33,8 +34,13 @@ interface CategoryJoin {
   }
 }
 
+const MAX_EXPORT_BOOKMARKS = 10_000
+const MAX_EXPORT_MEDIA_ITEMS = 500
+const MAX_EXPORT_MEDIA_BYTES = 250 * 1024 * 1024
+const MAX_EXPORT_TEXT_BYTES = 50 * 1024 * 1024
+
 async function fetchBookmarksFull(where?: object): Promise<BookmarkRow[]> {
-  return prisma.bookmark.findMany({
+  const rows = await prisma.bookmark.findMany({
     where,
     include: {
       mediaItems: true,
@@ -43,7 +49,12 @@ async function fetchBookmarksFull(where?: object): Promise<BookmarkRow[]> {
       },
     },
     orderBy: { importedAt: 'desc' },
-  }) as Promise<BookmarkRow[]>
+    take: MAX_EXPORT_BOOKMARKS + 1,
+  }) as unknown as BookmarkRow[]
+  if (rows.length > MAX_EXPORT_BOOKMARKS) {
+    throw new Error('La exportación supera 10.000 fuentes; exporta por categoría')
+  }
+  return rows
 }
 
 function formatCsvField(value: string): string {
@@ -57,12 +68,10 @@ function buildCsvRow(fields: string[]): string {
 
 async function downloadFile(url: string): Promise<Buffer | null> {
   try {
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(15_000),
-    })
-    if (!response.ok) return null
-    const arrayBuffer = await response.arrayBuffer()
-    return Buffer.from(arrayBuffer)
+    return (await fetchPublicBuffer(url, {
+      maxBytes: 25 * 1024 * 1024,
+      timeoutMs: 15_000,
+    })).body
   } catch {
     return null
   }
@@ -112,6 +121,7 @@ export async function exportCategoryAsZip(categorySlug: string): Promise<Buffer>
   ]
 
   let mediaIndex = 0
+  let mediaBytes = 0
   for (const bookmark of bookmarks) {
     let externalUrl: string
     if (bookmark.sourceType === 'youtube') {
@@ -140,12 +150,15 @@ export async function exportCategoryAsZip(categorySlug: string): Promise<Buffer>
     )
 
     for (const item of bookmark.mediaItems) {
+      if (mediaIndex >= MAX_EXPORT_MEDIA_ITEMS) throw new Error('La exportación supera 500 archivos multimedia')
       const ext = mediaExtension(item.type, item.url)
       const filename = urlToFilename(item.url, mediaIndex, ext)
       mediaIndex++
 
       const fileData = await downloadFile(item.url)
       if (fileData && mediaFolder) {
+        mediaBytes += fileData.length
+        if (mediaBytes > MAX_EXPORT_MEDIA_BYTES) throw new Error('La exportación multimedia supera 250 MB')
         mediaFolder.file(filename, fileData)
       }
     }
@@ -192,7 +205,9 @@ export async function exportAllBookmarksCsv(): Promise<string> {
     ])
   })
 
-  return [headers, ...rows].join('\n')
+  const output = [headers, ...rows].join('\n')
+  if (Buffer.byteLength(output) > MAX_EXPORT_TEXT_BYTES) throw new Error('El CSV supera 50 MB')
+  return output
 }
 
 export async function exportBookmarksJson(bookmarkIds?: string[]): Promise<string> {
@@ -225,5 +240,7 @@ export async function exportBookmarksJson(bookmarkIds?: string[]): Promise<strin
     })),
   }))
 
-  return JSON.stringify(output, null, 2)
+  const json = JSON.stringify(output, null, 2)
+  if (Buffer.byteLength(json) > MAX_EXPORT_TEXT_BYTES) throw new Error('El JSON supera 50 MB')
+  return json
 }

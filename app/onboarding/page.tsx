@@ -79,7 +79,7 @@ export default function OnboardingPage() {
           <section className="glass-card p-6 text-center">
             <h2 className="text-xl font-semibold">{status.legacy ? 'Tu Midor ya tiene contenido' : 'Tu configuración inicial está completa'}</h2>
             <p className="midor-body mt-2">{status.legacy ? 'Reconocimos esta instalación existente, así que no bloquearemos tu actualización.' : 'Ya verificaste proveedor, vault, fuente y una primera pregunta.'}</p>
-            <button className="apple-btn apple-btn-primary mt-5" onClick={() => router.replace('/novedades')}>Ver novedades de 0.1.8</button>
+            <button className="apple-btn apple-btn-primary mt-5" onClick={() => router.replace('/novedades')}>Ver novedades de 0.1.9</button>
           </section>
         ) : (
           <>

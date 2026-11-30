@@ -3,7 +3,7 @@ import prisma from '@/lib/db'
 import { claudePrompt, getCliAvailability, modelNameToCliAlias } from '@/lib/claude-cli-auth'
 import { getActiveModel, getProvider } from '@/lib/settings'
 import { resolveAIClient } from '@/lib/ai-client'
-import { providerApiKeySetting } from '@/lib/provider-config'
+import { internalApiError } from '@/lib/api-error'
 
 type Params = { params: Promise<{ slug: string }> }
 
@@ -93,6 +93,7 @@ ${snippets.join('\n\n')}`
       const result = await claudePrompt(prompt, {
         model: modelNameToCliAlias(model),
         timeoutMs: 60_000,
+        maxOutputTokens: 800,
       })
       if (result.success && result.data) {
         summary = result.data
@@ -101,9 +102,7 @@ ${snippets.join('\n\n')}`
 
     // Fall back to AI client (SDK)
     if (!summary) {
-      const keyName = providerApiKeySetting(provider)
-      const setting = await prisma.setting.findUnique({ where: { key: keyName } })
-      const client = await resolveAIClient({ dbKey: setting?.value?.trim() ?? '' }).catch(() => null)
+      const client = await resolveAIClient().catch(() => null)
 
       if (!client) {
         return NextResponse.json(
@@ -133,10 +132,6 @@ ${snippets.join('\n\n')}`
       categoryName: category.name,
     })
   } catch (err) {
-    console.error(`[summary POST] category ${slug} error:`, err)
-    return NextResponse.json(
-      { error: `Failed to generate summary: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('categories.summary.post', err, 'No se pudo generar el resumen.')
   }
 }

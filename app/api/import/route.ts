@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 import prisma from '@/lib/db'
 import { parseBookmarksJson } from '@/lib/parser'
+
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024
+const MAX_IMPORT_ITEMS = 5_000
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   let formData: FormData
@@ -17,6 +21,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { error: 'Missing required field: file' },
       { status: 400 }
     )
+  }
+  if (file.size > MAX_IMPORT_BYTES) {
+    return NextResponse.json({ error: 'Archivo demasiado grande (máx. 5 MB).' }, { status: 413 })
   }
 
   const filename =
@@ -42,6 +49,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let parsedBookmarks
   try {
     parsedBookmarks = parseBookmarksJson(jsonString)
+    if (parsedBookmarks.length > MAX_IMPORT_ITEMS) throw new Error('El archivo supera 5.000 elementos')
   } catch (err) {
     await prisma.importJob.update({
       where: { id: importJob.id },
@@ -51,7 +59,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       },
     })
     return NextResponse.json(
-      { error: `Failed to parse bookmarks JSON: ${err instanceof Error ? err.message : String(err)}` },
+      { error: 'El JSON no cumple el formato o los límites de importación.' },
       { status: 422 }
     )
   }
@@ -132,7 +140,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       importedCount++
     } catch (err) {
-      console.error(`Failed to import tweet ${bookmark.tweetId}:`, err)
+      console.error(`[legacy-import] tweet=${bookmark.tweetId} ${redactDiagnostic(err)}`)
       skippedCount++
     }
   }

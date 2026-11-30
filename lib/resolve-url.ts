@@ -19,6 +19,7 @@ const SHORT_HOSTS = new Set([
 ])
 
 const cache = new Map<string, string>()
+import { fetchPublicBuffer } from '@/lib/safe-fetch'
 
 export function isShortUrl(url: string): boolean {
   try {
@@ -47,34 +48,20 @@ export async function resolveFinalUrl(
     return trimmed
   }
 
-  const timeoutMs = opts.timeoutMs ?? 6000
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-
   try {
-    // Prefer HEAD; some hosts block it → fall back to GET
-    let res = await fetch(trimmed, {
+    const response = await fetchPublicBuffer(trimmed, {
       method: 'HEAD',
-      redirect: 'follow',
-      signal: controller.signal,
+      maxBytes: 1,
+      timeoutMs: opts.timeoutMs ?? 6_000,
+      maxRedirects: 5,
       headers: { 'User-Agent': 'MidorStudio/1.0 (resource-expand)' },
     })
-    if (!res.ok || !res.url) {
-      res = await fetch(trimmed, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: { 'User-Agent': 'MidorStudio/1.0 (resource-expand)' },
-      })
-    }
-    const finalUrl = res.url || trimmed
+    const finalUrl = response.finalUrl || trimmed
     cache.set(trimmed, finalUrl)
     return finalUrl
   } catch {
     cache.set(trimmed, trimmed)
     return trimmed
-  } finally {
-    clearTimeout(timer)
   }
 }
 

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { fetchPublicBuffer } from '@/lib/safe-fetch'
+import { internalApiError } from '@/lib/api-error'
 
 const ALLOWED_HOSTS = new Set([
   'pbs.twimg.com',
@@ -48,7 +50,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     // Forward Range header so video seeking / partial content works correctly
     const rangeHeader = request.headers.get('range')
 
-    const fetchOptions = {
+    const upstream = await fetchPublicBuffer(mediaUrl, {
+      maxBytes: 25 * 1024 * 1024,
+      timeoutMs: 15_000,
+      maxRedirects: 5,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
         'Referer': 'https://twitter.com/',
@@ -56,29 +61,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         'Accept': '*/*',
         ...(rangeHeader ? { 'Range': rangeHeader } : {}),
       },
-      redirect: 'manual' as const,
-    }
-    let currentUrl = mediaUrl
-    let upstream!: Response
-    for (let redirects = 0; redirects <= 5; redirects += 1) {
-      if (!isAllowedUrl(currentUrl)) {
-        return NextResponse.json({ error: 'Redirect target not allowed' }, { status: 403 })
-      }
-      upstream = await fetch(currentUrl, fetchOptions)
-      if (![301, 302, 303, 307, 308].includes(upstream.status)) break
-      const location = upstream.headers.get('location')
-      if (!location || redirects === 5) {
-        return NextResponse.json({ error: 'Too many redirects' }, { status: 502 })
-      }
-      currentUrl = new URL(location, currentUrl).toString()
-    }
+    })
+    if (!isAllowedUrl(upstream.finalUrl)) return NextResponse.json({ error: 'Redirect target not allowed' }, { status: 403 })
 
-    // 206 Partial Content is success for range requests
-    if (!upstream.ok) {
-      return new NextResponse(null, { status: upstream.status })
-    }
-
-    const contentType = upstream.headers.get('content-type') ?? 'application/octet-stream'
+    const contentType = upstream.contentType ?? 'application/octet-stream'
     const responseHeaders: Record<string, string> = {
       'Content-Type': contentType,
       'Cache-Control': 'public, max-age=86400',
@@ -87,20 +73,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     }
 
     // Forward range-related headers so browser can seek into videos
-    const contentRange = upstream.headers.get('content-range')
+    const contentRange = upstream.contentRange
     if (contentRange) responseHeaders['Content-Range'] = contentRange
-    const contentLength = upstream.headers.get('content-length')
+    const contentLength = upstream.contentLength
     if (contentLength) responseHeaders['Content-Length'] = contentLength
 
     if (isDownload) {
-      const filename = getFilename(currentUrl, contentType)
+      const filename = getFilename(upstream.finalUrl, contentType)
       responseHeaders['Content-Disposition'] = `attachment; filename="${filename}"`
     }
 
     // Preserve upstream status (200 or 206) — critical for video range requests
-    return new NextResponse(upstream.body, { status: upstream.status, headers: responseHeaders })
+    return new NextResponse(new Uint8Array(upstream.body), { status: upstream.status, headers: responseHeaders })
   } catch (err) {
-    console.error('Media proxy error:', err)
-    return NextResponse.json({ error: 'Upstream fetch failed' }, { status: 502 })
+    return internalApiError('media-proxy', err, 'No pudimos cargar el medio.', 502)
   }
 }

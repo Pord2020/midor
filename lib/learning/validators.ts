@@ -21,6 +21,13 @@ export type ValidationIssue = {
   detail?: string
 }
 
+/** Stable path family identifiers are data keys, never path fragments. */
+export function assertSafeFamilyKey(value: string): void {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value)) {
+    throw new Error('familyKey inválido')
+  }
+}
+
 export function validatePathSteps(
   steps: PathStepInput[],
   knownBookmarkIds: Set<string>,

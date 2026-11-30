@@ -7,6 +7,7 @@ import {
   listEditions,
   setReadingState,
 } from '@/lib/weekly/generate'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -93,10 +94,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       edition: null,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch digest' },
-      { status: 500 },
-    )
+    return internalApiError('digest.get', err, 'No se pudo cargar el semanario.')
   }
 }
 
@@ -176,9 +174,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         : null,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to generate digest' },
-      { status: 500 },
-    )
+    return internalApiError('digest.post', err, 'No se pudo generar el semanario.')
   }
 }

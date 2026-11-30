@@ -2,10 +2,11 @@ import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import { resolveAnthropicClient } from './claude-cli-auth'
 import { resolveOpenAIClient } from './openai-auth'
+import { readProviderSecret } from './desktop-secrets'
+import { reserveUsage } from './usage-budget'
 import { resolveXAIClient, DEFAULT_XAI_MODEL } from './xai-auth'
 import { resolveGeminiClient } from './gemini-auth'
 import { getProvider } from './settings'
-import prisma from './db'
 
 export interface AIContentBlock {
   type: 'text' | 'image'
@@ -32,6 +33,20 @@ export interface AIClient {
     messages: AIMessage[]
     signal?: AbortSignal
   }): Promise<AIResponse>
+}
+
+class BudgetedAIClient implements AIClient {
+  readonly provider: AIProvider
+
+  constructor(private readonly inner: AIClient, provider: AIProvider) {
+    this.provider = provider
+  }
+
+  async createMessage(request: Parameters<AIClient['createMessage']>[0]): Promise<AIResponse> {
+    await reserveUsage('ai_requests', 1, this.provider)
+    await reserveUsage('ai_output_tokens', request.max_tokens, this.provider)
+    return this.inner.createMessage(request)
+  }
 }
 
 export class AnthropicAIClient implements AIClient {
@@ -109,14 +124,20 @@ export class OpenAIAIClient implements AIClient {
       return { role: 'user' as const, content: parts }
     })
 
-    const request = (model: string) => this.sdk.chat.completions.create(
-      {
-        model,
-        max_tokens: params.max_tokens,
-        messages,
-      },
-      params.signal ? { signal: params.signal } : undefined,
-    )
+    const request = async (model: string, retry = false) => {
+      if (retry) {
+        await reserveUsage('ai_requests', 1, `${this.provider}:fallback`)
+        await reserveUsage('ai_output_tokens', params.max_tokens, `${this.provider}:fallback`)
+      }
+      return this.sdk.chat.completions.create(
+        {
+          model,
+          max_tokens: params.max_tokens,
+          messages,
+        },
+        params.signal ? { signal: params.signal } : undefined,
+      )
+    }
 
     const extractText = (completion: OpenAI.Chat.Completions.ChatCompletion): string => {
       const text = completion.choices[0]?.message?.content
@@ -134,7 +155,7 @@ export class OpenAIAIClient implements AIClient {
         throw error
       }
       console.warn(`[ai] ${params.model} unavailable; retrying once with ${fallbackModel}`)
-      completion = await request(fallbackModel)
+      completion = await request(fallbackModel, true)
     }
 
     const text = extractText(completion)
@@ -143,20 +164,11 @@ export class OpenAIAIClient implements AIClient {
     const fallbackModel = process.env.MIDOR_LLM_FALLBACK_MODEL?.trim()
     if (this.provider === 'openai' && fallbackModel && fallbackModel !== params.model) {
       console.warn(`[ai] ${params.model} returned no usable text; retrying once with ${fallbackModel}`)
-      const fallbackText = extractText(await request(fallbackModel))
+      const fallbackText = extractText(await request(fallbackModel, true))
       if (fallbackText.trim()) return { text: fallbackText }
     }
 
     throw new Error('AI returned no usable text')
-  }
-}
-
-async function getDbKey(key: string): Promise<string | undefined> {
-  try {
-    const row = await prisma.setting.findUnique({ where: { key } })
-    return row?.value || undefined
-  } catch {
-    return undefined
   }
 }
 
@@ -166,27 +178,27 @@ export async function resolveAIClient(options: {
   const provider = await getProvider()
 
   if (provider === 'xai') {
-    const dbKey = options.dbKey ?? (await getDbKey('xaiApiKey'))
+    const dbKey = options.dbKey ?? readProviderSecret('xai')
     const client = resolveXAIClient({ dbKey })
-    return new OpenAIAIClient(client, 'xai')
+    return new BudgetedAIClient(new OpenAIAIClient(client, 'xai'), 'xai')
   }
 
   if (provider === 'gemini') {
-    const dbKey = options.dbKey ?? (await getDbKey('geminiApiKey'))
+    const dbKey = options.dbKey ?? readProviderSecret('gemini')
     const client = resolveGeminiClient({ dbKey })
-    return new OpenAIAIClient(client, 'gemini')
+    return new BudgetedAIClient(new OpenAIAIClient(client, 'gemini'), 'gemini')
   }
 
   if (provider === 'openai') {
     // Always prefer Settings DB key on desktop (no .env.local in the .app)
-    const dbKey = options.dbKey ?? (await getDbKey('openaiApiKey'))
+    const dbKey = options.dbKey ?? readProviderSecret('openai')
     const client = resolveOpenAIClient({ ...options, dbKey })
-    return new OpenAIAIClient(client, 'openai')
+    return new BudgetedAIClient(new OpenAIAIClient(client, 'openai'), 'openai')
   }
 
-  const dbKey = options.dbKey ?? (await getDbKey('anthropicApiKey'))
+  const dbKey = options.dbKey ?? readProviderSecret('anthropic')
   const client = resolveAnthropicClient({ ...options, dbKey })
-  return new AnthropicAIClient(client)
+  return new BudgetedAIClient(new AnthropicAIClient(client), 'anthropic')
 }
 
 export { DEFAULT_XAI_MODEL }

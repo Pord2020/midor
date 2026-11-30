@@ -13,6 +13,7 @@ import { applyPathEdits, type StepEdit } from '@/lib/learning/path-edit'
 import { getUnitView } from '@/lib/learning/unit'
 import { getTaxonomyStatus, listTaxonomyThreads } from '@/lib/os-taxonomy/adapter'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -68,10 +69,7 @@ export async function GET(req: NextRequest) {
     ])
     return NextResponse.json({ today, paths, goals, taxonomy })
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('learn.center.get', e, 'No se pudo cargar el centro de aprendizaje.')
   }
 }
 
@@ -198,11 +196,15 @@ export async function POST(req: NextRequest) {
       let action
       switch (p.type) {
         case 'open_step':
-          if (!p.stepId) throw new Error('stepId required')
+          if (!p.stepId) {
+            return NextResponse.json({ error: 'stepId required' }, { status: 400 })
+          }
           action = { type: 'open_step' as const, stepId: p.stepId }
           break
         case 'lesson_complete':
-          if (!p.stepId) throw new Error('stepId required')
+          if (!p.stepId) {
+            return NextResponse.json({ error: 'stepId required' }, { status: 400 })
+          }
           action = {
             type: 'lesson_complete' as const,
             stepId: p.stepId,
@@ -211,7 +213,9 @@ export async function POST(req: NextRequest) {
           }
           break
         case 'quiz_attempt':
-          if (!p.stepId || p.correct === undefined) throw new Error('stepId+correct required')
+          if (!p.stepId || p.correct === undefined) {
+            return NextResponse.json({ error: 'stepId+correct required' }, { status: 400 })
+          }
           action = {
             type: 'quiz_attempt' as const,
             stepId: p.stepId,
@@ -225,7 +229,9 @@ export async function POST(req: NextRequest) {
           }
           break
         case 'exercise_attempt':
-          if (!p.stepId) throw new Error('stepId required')
+          if (!p.stepId) {
+            return NextResponse.json({ error: 'stepId required' }, { status: 400 })
+          }
           action = {
             type: 'exercise_attempt' as const,
             stepId: p.stepId,
@@ -235,17 +241,26 @@ export async function POST(req: NextRequest) {
           }
           break
         case 'application':
-          if (!p.stepId || !p.response) throw new Error('stepId+response required')
+          if (!p.stepId || !p.response) {
+            return NextResponse.json({ error: 'stepId+response required' }, { status: 400 })
+          }
           action = { type: 'application' as const, stepId: p.stepId, response: p.response }
           break
         case 'reflection':
-          if (!p.stepId || !p.text) throw new Error('stepId+text required')
+          if (!p.stepId || !p.text) {
+            return NextResponse.json({ error: 'stepId+text required' }, { status: 400 })
+          }
           action = { type: 'reflection' as const, stepId: p.stepId, text: p.text }
           break
         case 'set_difficulty':
-          if (!p.stepId || !p.difficulty) throw new Error('stepId+difficulty required')
+          if (!p.stepId || !p.difficulty) {
+            return NextResponse.json({ error: 'stepId+difficulty required' }, { status: 400 })
+          }
           if (!['easy', 'medium', 'hard'].includes(p.difficulty)) {
-            throw new Error('difficulty must be easy|medium|hard')
+            return NextResponse.json(
+              { error: 'difficulty must be easy|medium|hard' },
+              { status: 400 },
+            )
           }
           action = {
             type: 'set_difficulty' as const,
@@ -269,9 +284,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 400 },
-    )
+    return internalApiError('learn.center.post', e, 'No se pudo completar la operación de aprendizaje.')
   }
 }

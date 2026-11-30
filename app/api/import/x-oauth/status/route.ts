@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { disconnectX, getConnectionStatus } from '@/lib/x/oauth'
 import { listJobs, previewImportCost } from '@/lib/x/import'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -16,10 +17,7 @@ export async function GET() {
       costEstimate60d: previewImportCost(60),
     })
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('x-oauth.status.get', e, 'No se pudo cargar el estado de X.')
   }
 }
 
@@ -28,9 +26,6 @@ export async function DELETE() {
     await disconnectX()
     return NextResponse.json({ ok: true, status: 'disconnected' })
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('x-oauth.status.delete', e, 'No se pudo desconectar X.')
   }
 }

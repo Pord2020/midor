@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError, redactDiagnostic } from '@/lib/api-error'
+import { reserveUsage } from '@/lib/usage-budget'
 
 interface ThreadTweet {
   sourceId: string
@@ -92,11 +94,7 @@ export async function GET(_request: NextRequest, { params }: Params): Promise<Ne
       cached: false,
     })
   } catch (err) {
-    console.error('[thread GET] error:', err)
-    return NextResponse.json(
-      { error: `Failed to fetch thread: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.thread.get', err, 'No se pudo cargar el hilo.')
   }
 }
 
@@ -138,6 +136,7 @@ export async function POST(_request: NextRequest, { params }: Params): Promise<N
 
     try {
       const url = `https://cdn.syndication.twimg.com/tweet-result?id=${bookmark.sourceId}&lang=en`
+      await reserveUsage('x_api_requests', 1, 'x-syndication-thread')
       const res = await fetch(url, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; Siftly/1.0)',
@@ -154,7 +153,7 @@ export async function POST(_request: NextRequest, { params }: Params): Promise<N
         }
       }
     } catch (fetchErr) {
-      console.warn('[thread POST] syndication fetch failed:', fetchErr instanceof Error ? fetchErr.message : fetchErr)
+      console.warn(`[bookmarks.thread.post] syndication fetch failed: ${redactDiagnostic(fetchErr)}`)
     }
 
     if (!fetchSuccess || tweets.length === 0) {
@@ -174,10 +173,6 @@ export async function POST(_request: NextRequest, { params }: Params): Promise<N
 
     return NextResponse.json({ tweets, reconstructed: true })
   } catch (err) {
-    console.error('[thread POST] error:', err)
-    return NextResponse.json(
-      { error: `Failed to reconstruct thread: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.thread.post', err, 'No se pudo reconstruir el hilo.')
   }
 }

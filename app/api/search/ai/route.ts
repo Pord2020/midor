@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { internalApiError } from '@/lib/api-error'
 import prisma from '@/lib/db'
 import { ftsSearch } from '@/lib/fts'
 import { AIClient, resolveAIClient } from '@/lib/ai-client'
@@ -6,7 +7,6 @@ import { getActiveModel, getProvider } from '@/lib/settings'
 import { extractKeywords } from '@/lib/search-utils'
 import { getCliAvailability, claudePrompt, modelNameToCliAlias } from '@/lib/claude-cli-auth'
 import { getCodexCliAvailability, codexPrompt } from '@/lib/codex-cli'
-import { providerApiKeySetting } from '@/lib/provider-config'
 
 // ─── Cache ────────────────────────────────────────────────────────────────────
 interface CacheEntry { results: unknown; expiresAt: number }
@@ -28,12 +28,6 @@ function setCache(key: string, results: unknown): void {
 let _categoriesCache: { slug: string; name: string; description: string | null }[] | null = null
 let _categoriesCacheExpiry = 0
 
-async function getDbApiKey(): Promise<string> {
-  const provider = await getProvider()
-  const keyName = providerApiKeySetting(provider)
-  const setting = await prisma.setting.findUnique({ where: { key: keyName } })
-  return setting?.value?.trim() ?? ''
-}
 async function getAllCategories() {
   if (_categoriesCache && Date.now() < _categoriesCacheExpiry) return _categoriesCache
   _categoriesCache = await prisma.category.findMany({ select: { slug: true, name: true, description: true } })
@@ -192,15 +186,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const { query, category } = body
   if (!query?.trim()) return NextResponse.json({ error: 'Query required' }, { status: 400 })
 
-  const apiKey = await getDbApiKey()
-
   const cacheKey = `${query.trim().toLowerCase()}::${category ?? ''}`
   const cached = getCached(cacheKey)
   if (cached) return NextResponse.json(cached)
 
   let client: AIClient | null = null
   try {
-    client = await resolveAIClient({ dbKey: apiKey })
+    client = await resolveAIClient()
   } catch {
     // SDK not available — will try CLI path
   }
@@ -354,7 +346,7 @@ Constraints:
   let cliSucceeded = false
   if (provider === 'openai' && await getCodexCliAvailability()) {
     try {
-      const result = await codexPrompt(prompt, { timeoutMs: 90_000 })
+      const result = await codexPrompt(prompt, { timeoutMs: 90_000, maxOutputTokens: 1500 })
       if (result.success && result.data) {
         aiResponse = parseSearchResponse(result.data)
         cliSucceeded = true
@@ -363,7 +355,7 @@ Constraints:
   } else if (provider === 'anthropic' && await getCliAvailability()) {
     try {
       const cliModel = modelNameToCliAlias(model)
-      const result = await claudePrompt(prompt, { model: cliModel, timeoutMs: 90_000 })
+      const result = await claudePrompt(prompt, { model: cliModel, timeoutMs: 90_000, maxOutputTokens: 1500 })
       if (result.success && result.data) {
         aiResponse = parseSearchResponse(result.data)
         cliSucceeded = true
@@ -384,9 +376,7 @@ Constraints:
       const rawText = response.text ?? '{}'
       aiResponse = parseSearchResponse(rawText)
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err)
-      console.error('AI search error:', errMsg)
-      return NextResponse.json({ error: `AI search failed: ${errMsg}` }, { status: 500 })
+      return internalApiError('search.ai', err, 'La búsqueda con IA no pudo completarse.')
     }
   }
 

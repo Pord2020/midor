@@ -26,7 +26,7 @@ test.describe('QA security — path / OAuth / límites', () => {
 
   test('OAuth callback con state inválido redirige a error (no 500)', async ({ request }) => {
     const res = await request.get(
-      '/api/import/x-oauth/callback?code=synthetic_code&state=evil_state_e2e',
+      `/api/import/x-oauth/callback?code=synthetic_code&state=${'e'.repeat(22)}`,
       { maxRedirects: 0 },
     )
     // Redirect a settings con error o 3xx/4xx controlado

@@ -63,6 +63,8 @@ describe('oauth.ts integration', () => {
     delete process.env.X_USER_ID
     delete process.env.X_USERNAME
     delete process.env.X_DISPLAY_NAME
+    delete process.env.MIDOR_X_DAILY_REQUEST_LIMIT
+    delete process.env.MIDOR_X_DAILY_SECURITY_REQUEST_LIMIT
     // wipe secrets file so username/userId do not leak across tests
     try {
       const secrets = path.join(appData, 'secrets.env')
@@ -180,14 +182,22 @@ describe('oauth.ts integration', () => {
     assert.equal(c.clientSecret, 'env-secret')
   })
 
-  it('getClientCredentials from prisma settings', async () => {
+  it('uses Prisma credentials only after copy-verify-delete migration', async () => {
     delete process.env.X_OAUTH_CLIENT_ID
     delete process.env.X_OAUTH_CLIENT_SECRET
     await prisma.setting.create({ data: { key: 'x_oauth_client_id', value: 'db-id' } })
     await prisma.setting.create({ data: { key: 'x_oauth_client_secret', value: 'db-sec' } })
+    const before = await oauth.getClientCredentials()
+    assert.equal(before.clientId, null)
+    assert.equal(before.clientSecret, null)
+
+    const { migrateLegacySettingsSecrets } = await import('@/lib/desktop-secrets')
+    assert.equal(await migrateLegacySettingsSecrets(), 2)
     const c = await oauth.getClientCredentials()
     assert.equal(c.clientId, 'db-id')
     assert.equal(c.clientSecret, 'db-sec')
+    assert.equal(await prisma.setting.findUnique({ where: { key: 'x_oauth_client_id' } }), null)
+    assert.equal(await prisma.setting.findUnique({ where: { key: 'x_oauth_client_secret' } }), null)
   })
 
   it('exchangeCode and refreshAccessToken with mock fetch', async () => {
@@ -226,6 +236,8 @@ describe('oauth.ts integration', () => {
 
       const ref = await oauth.refreshAccessToken('rt-old')
       assert.equal(ref.access_token, 'refreshed')
+      const usage = await prisma.setting.findFirst({ where: { key: { contains: ':x_api_requests' } } })
+      assert.equal(Number(usage?.value), 2)
     } finally {
       globalThis.fetch = original
     }
@@ -252,7 +264,66 @@ describe('oauth.ts integration', () => {
     try {
       const me = await oauth.fetchMe('tok')
       assert.equal(me.username, 'u')
+      const usage = await prisma.setting.findFirst({ where: { key: { contains: ':x_api_requests' } } })
+      assert.equal(Number(usage?.value), 1)
     } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('reserves the full callback budget before X can issue a token', async () => {
+    process.env.X_OAUTH_CLIENT_ID = 'cid'
+    process.env.MIDOR_X_DAILY_REQUEST_LIMIT = '1'
+    let calls = 0
+    const original = globalThis.fetch
+    globalThis.fetch = (async () => {
+      calls += 1
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+    try {
+      await assert.rejects(
+        () => oauth.completeOauthConnection({
+          code: 'c',
+          redirectUri: 'http://127.0.0.1:3456/api/import/x-oauth/callback',
+          verifier: 'v',
+        }),
+        { name: 'UsageBudgetExceededError' },
+      )
+      assert.equal(calls, 0)
+      assert.equal(oauth.readStoredTokens().accessToken, null)
+    } finally {
+      delete process.env.MIDOR_X_DAILY_REQUEST_LIMIT
+      globalThis.fetch = original
+    }
+  })
+
+  it('retains an issued token if identity lookup fails after atomic reservation', async () => {
+    process.env.X_OAUTH_CLIENT_ID = 'cid'
+    process.env.MIDOR_X_DAILY_REQUEST_LIMIT = '2'
+    let calls = 0
+    const original = globalThis.fetch
+    globalThis.fetch = (async () => {
+      calls += 1
+      if (calls === 1) {
+        return Response.json({ access_token: 'issued', refresh_token: 'refresh', expires_in: 3600 })
+      }
+      throw new Error('identity unavailable')
+    }) as typeof fetch
+    try {
+      await assert.rejects(
+        () => oauth.completeOauthConnection({
+          code: 'c',
+          redirectUri: 'http://127.0.0.1:3456/api/import/x-oauth/callback',
+          verifier: 'v',
+        }),
+        /identity unavailable/,
+      )
+      assert.equal(calls, 2)
+      assert.equal(oauth.readStoredTokens().accessToken, 'issued')
+      const usage = await prisma.setting.findFirst({ where: { key: { contains: ':x_api_requests' } } })
+      assert.equal(Number(usage?.value), 2)
+    } finally {
+      delete process.env.MIDOR_X_DAILY_REQUEST_LIMIT
       globalThis.fetch = original
     }
   })
@@ -275,6 +346,8 @@ describe('oauth.ts integration', () => {
     }
     const t = oauth.readStoredTokens()
     assert.equal(t.accessToken, null)
+    const usage = await prisma.setting.findFirst({ where: { key: { contains: ':x_security_requests' } } })
+    assert.equal(Number(usage?.value), 1)
     const st = await oauth.getConnectionStatus()
     assert.equal(st.status, 'disconnected')
   })
@@ -516,7 +589,7 @@ describe('oauth.ts integration', () => {
     }
   })
 
-  it('disconnect remains local and complete when remote revocation fails', async () => {
+  it('preserves the token and reports an error when remote revocation fails', async () => {
     process.env.X_OAUTH_CLIENT_ID = 'client'
     oauth.storeTokens({ access_token: 'access', refresh_token: 'refresh', expires_in: 3600 })
     const original = globalThis.fetch
@@ -524,9 +597,9 @@ describe('oauth.ts integration', () => {
       throw new Error('network unavailable')
     }) as typeof fetch
     try {
-      await oauth.disconnectX()
-      assert.equal(oauth.readStoredTokens().accessToken, null)
-      assert.equal((await oauth.getConnectionStatus()).status, 'disconnected')
+      await assert.rejects(() => oauth.disconnectX(), /network unavailable/)
+      assert.equal(oauth.readStoredTokens().accessToken, 'access')
+      assert.equal((await oauth.getConnectionStatus()).status, 'error')
     } finally {
       globalThis.fetch = original
     }

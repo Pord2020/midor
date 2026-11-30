@@ -11,6 +11,7 @@ import fs from 'fs'
 import path from 'path'
 import JSZip from 'jszip'
 import { convertBufferWithMarkitdown } from '@/lib/markitdown'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 
 export type DocKind = 'txt' | 'md' | 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'unknown'
 
@@ -22,6 +23,38 @@ export type ExtractMeta = {
   converter: string
   /** True when output is already Markdown-ish */
   asMarkdown: boolean
+}
+
+export const OOXML_LIMITS = {
+  entries: 2_000,
+  totalUncompressedBytes: 100 * 1024 * 1024,
+  entryUncompressedBytes: 25 * 1024 * 1024,
+  expansionRatio: 200,
+  sheets: 100,
+  rows: 100_000,
+  cells: 1_000_000,
+  sharedStrings: 200_000,
+  slides: 500,
+  extractedChars: 5_000_000,
+} as const
+
+type ZipDataShape = { compressedSize?: number; uncompressedSize?: number }
+
+export function assertOoxmlArchiveLimits(zip: JSZip): void {
+  const files = Object.values(zip.files).filter((file) => !file.dir)
+  if (files.length > OOXML_LIMITS.entries) throw new Error('OOXML contiene demasiadas partes')
+  let total = 0
+  for (const file of files) {
+    const data = (file as unknown as { _data?: ZipDataShape })._data
+    const compressed = data?.compressedSize ?? 0
+    const uncompressed = data?.uncompressedSize ?? 0
+    if (uncompressed > OOXML_LIMITS.entryUncompressedBytes) throw new Error('Parte OOXML demasiado grande')
+    if (compressed > 0 && uncompressed / compressed > OOXML_LIMITS.expansionRatio) {
+      throw new Error('OOXML tiene una razón de expansión insegura')
+    }
+    total += uncompressed
+    if (total > OOXML_LIMITS.totalUncompressedBytes) throw new Error('OOXML expandido supera el límite')
+  }
 }
 
 export function detectKind(filename: string, mime?: string): DocKind {
@@ -65,7 +98,7 @@ async function extractPdfText(buf: Buffer): Promise<{ text: string; converter: s
       return { text: text.trim(), converter: 'unpdf' }
     }
   } catch (e) {
-    console.warn('[document-extract] unpdf failed:', e)
+    console.warn(`[document-extract] unpdf failed ${redactDiagnostic(e)}`)
   }
 
   // 2) pdf-parse v2 only if we can polyfill DOMMatrix (rarely needed)
@@ -139,7 +172,7 @@ async function extractPdfText(buf: Buffer): Promise<{ text: string; converter: s
       if (text) return { text, converter: 'pdf-parse' }
     }
   } catch (e) {
-    console.warn('[document-extract] pdf-parse failed:', e)
+    console.warn(`[document-extract] pdf-parse failed ${redactDiagnostic(e)}`)
   }
 
   throw new Error(
@@ -215,6 +248,7 @@ function csvCell(value: string): string {
  */
 export async function extractXlsxText(buf: Buffer): Promise<string> {
   const zip = await JSZip.loadAsync(buf)
+  assertOoxmlArchiveLimits(zip)
   const workbook = await readZipText(zip, 'xl/workbook.xml')
   const relationships = await readZipText(zip, 'xl/_rels/workbook.xml.rels')
 
@@ -223,6 +257,7 @@ export async function extractXlsxText(buf: Buffer): Promise<string> {
   if (sharedStringsFile) {
     const sharedXml = await sharedStringsFile.async('string')
     for (const item of sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/gi)) {
+      if (sharedStrings.length >= OOXML_LIMITS.sharedStrings) throw new Error('XLSX contiene demasiados textos compartidos')
       sharedStrings.push(xmlText(item[1] ?? ''))
     }
   }
@@ -244,18 +279,25 @@ export async function extractXlsxText(buf: Buffer): Promise<string> {
   }
 
   if (!sheets.length) throw new Error('El libro XLSX no contiene hojas legibles')
+  if (sheets.length > OOXML_LIMITS.sheets) throw new Error('XLSX contiene demasiadas hojas')
 
   const parts: string[] = []
+  let totalRows = 0
+  let totalCells = 0
   for (const sheet of sheets) {
     const sheetXml = await readZipText(zip, sheet.file)
     const rows: string[] = []
     for (const rowMatch of sheetXml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/gi)) {
+      totalRows += 1
+      if (totalRows > OOXML_LIMITS.rows) throw new Error('XLSX contiene demasiadas filas')
       const rowBody = rowMatch[1] ?? ''
       const cells: string[] = []
       let cellNumber = 0
       for (const cellMatch of rowBody.matchAll(
         /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi,
       )) {
+        totalCells += 1
+        if (totalCells > OOXML_LIMITS.cells) throw new Error('XLSX contiene demasiadas celdas')
         const attributes = cellMatch[1] ?? ''
         const body = cellMatch[2] ?? ''
         const reference = xmlAttribute(attributes, 'r')
@@ -283,6 +325,9 @@ export async function extractXlsxText(buf: Buffer): Promise<string> {
       if (cells.some((cell) => cell.trim())) rows.push(cells.map(csvCell).join(','))
     }
     if (rows.length) parts.push(`## ${sheet.name}\n${rows.join('\n')}`)
+    if (parts.reduce((sum, part) => sum + part.length, 0) > OOXML_LIMITS.extractedChars) {
+      throw new Error('El texto extraído supera el límite')
+    }
   }
   return parts.join('\n')
 }
@@ -305,6 +350,11 @@ export async function extractTextFromBuffer(
     }
   }
 
+  if (kind === 'docx' || kind === 'pptx' || kind === 'xlsx') {
+    const archive = await JSZip.loadAsync(buf)
+    assertOoxmlArchiveLimits(archive)
+  }
+
   // Binary office / PDF → try MarkItDown first (structured MD, fewer tokens later)
   if (kind === 'pdf' || kind === 'docx' || kind === 'pptx' || kind === 'xlsx') {
     try {
@@ -319,7 +369,7 @@ export async function extractTextFromBuffer(
         }
       }
     } catch (e) {
-      console.warn('[document-extract] markitdown failed:', e)
+      console.warn(`[document-extract] markitdown failed ${redactDiagnostic(e)}`)
     }
   }
 
@@ -372,6 +422,7 @@ export async function extractTextFromBuffer(
   if (kind === 'pptx') {
     try {
       const zip = await JSZip.loadAsync(buf)
+      assertOoxmlArchiveLimits(zip)
       const slides: string[] = []
       const names = Object.keys(zip.files)
         .filter((n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
@@ -380,11 +431,15 @@ export async function extractTextFromBuffer(
           const nb = parseInt(b.match(/slide(\d+)/i)?.[1] ?? '0', 10)
           return na - nb
         })
+      if (names.length > OOXML_LIMITS.slides) throw new Error('PPTX contiene demasiadas diapositivas')
       for (const n of names) {
         const xml = await zip.files[n]!.async('string')
         const texts = [...xml.matchAll(/<a:t[^>]*>([^<]*)<\/a:t>/g)].map((m) => m[1] ?? '')
         const body = texts.join(' ').replace(/\s+/g, ' ').trim()
         if (body) slides.push(body)
+        if (slides.reduce((sum, slide) => sum + slide.length, 0) > OOXML_LIMITS.extractedChars) {
+          throw new Error('El texto extraído supera el límite')
+        }
       }
       return {
         kind,

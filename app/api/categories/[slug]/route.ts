@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 const DEFAULT_PAGE = 1
 const DEFAULT_LIMIT = 24
@@ -109,11 +110,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       limit,
     })
   } catch (err) {
-    console.error(`Category [${slug}] fetch error:`, err)
-    return NextResponse.json(
-      { error: `Failed to fetch category: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('categories.slug.get', err, 'No se pudo cargar la categoría.')
   }
 }
 
@@ -141,10 +138,6 @@ export async function DELETE(_request: NextRequest, context: RouteContext): Prom
       name: category.name,
     })
   } catch (err) {
-    console.error(`Category [${slug}] delete error:`, err)
-    return NextResponse.json(
-      { error: `Failed to delete category: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('categories.slug.delete', err, 'No se pudo eliminar la categoría.')
   }
 }

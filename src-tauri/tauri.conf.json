@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Midor",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "identifier": "studio.midor.desktop",
   "build": {
     "frontendDist": "../public",
@@ -20,7 +20,8 @@
         "minHeight": 640,
         "resizable": true,
         "fullscreen": false,
-        "url": "http://127.0.0.1:3456"
+        "visible": false,
+        "url": "about:blank"
       }
     ],
     "security": {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 
 function generateSlug(name: string): string {
@@ -38,11 +39,7 @@ export async function GET(): Promise<NextResponse> {
 
     return NextResponse.json({ categories: formatted })
   } catch (err) {
-    console.error('Categories fetch error:', err)
-    return NextResponse.json(
-      { error: `Failed to fetch categories: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('categories.get', err, 'No se pudieron cargar las categorías.')
   }
 }
 
@@ -117,10 +114,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { status: 201 }
     )
   } catch (err) {
-    console.error('Category create error:', err)
-    return NextResponse.json(
-      { error: `Failed to create category: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('categories.post', err, 'No se pudo crear la categoría.')
   }
 }

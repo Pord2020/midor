@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 export async function GET(): Promise<NextResponse> {
   try {
@@ -100,10 +101,6 @@ export async function GET(): Promise<NextResponse> {
       topCategories,
     })
   } catch (err) {
-    console.error('Stats fetch error:', err)
-    return NextResponse.json(
-      { error: `Failed to fetch stats: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('stats.get', err, 'No se pudieron cargar las estadísticas.')
   }
 }

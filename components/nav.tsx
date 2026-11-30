@@ -304,7 +304,7 @@ function SidebarBody({
           onNavigate={onNavigate}
         />
         <p className="px-2 text-[10px] text-[var(--apple-label-tertiary)] tracking-[-0.01em]">
-          Midor Studio · v0.1.8
+          Midor Studio · v0.1.9
         </p>
       </div>
     </>

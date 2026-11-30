@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { internalApiError } from '@/lib/api-error'
 import prisma from '@/lib/db'
 import { resolveAIClient } from '@/lib/ai-client'
 import { getActiveModel } from '@/lib/settings'
@@ -154,10 +155,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     return NextResponse.json({ status: 'ok', message: 'Ingested successfully' })
   } catch (err) {
-    console.error('Ingest error:', err)
-    return NextResponse.json(
-      { status: 'error', message: err instanceof Error ? err.message : String(err) },
-      { status: 500 }
-    )
+    return internalApiError('ingest.ai', err, 'No pudimos analizar esta fuente.')
   }
 }

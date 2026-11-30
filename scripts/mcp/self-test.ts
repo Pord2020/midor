@@ -3,6 +3,7 @@
  * MCP self-test without full protocol: exercises safeVaultRead + DB queries.
  */
 import fs from 'fs'
+import { redactDiagnostic } from '../../lib/redact-diagnostic'
 import path from 'path'
 import os from 'os'
 import Database from 'better-sqlite3'
@@ -38,6 +39,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e)
+  console.error(redactDiagnostic(e))
   process.exit(1)
 })

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 interface Highlight {
   id: string
@@ -35,10 +36,7 @@ export async function GET(
 
     return NextResponse.json({ highlights: parseHighlights(bookmark.highlights) })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch highlights' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.highlights.get', err, 'No se pudieron cargar los destacados.')
   }
 }
 
@@ -87,10 +85,7 @@ export async function POST(
 
     return NextResponse.json({ highlight: newHighlight, highlights })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to add highlight' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.highlights.post', err, 'No se pudo guardar el destacado.')
   }
 }
 
@@ -130,9 +125,6 @@ export async function DELETE(
 
     return NextResponse.json({ highlights: filtered })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to delete highlight' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.highlights.delete', err, 'No se pudo eliminar el destacado.')
   }
 }

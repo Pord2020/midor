@@ -1,4 +1,4 @@
-# Midor Studio 0.1.8
+# Midor Studio 0.1.9
 
 Interfaz web del **Second Brain** (vault Obsidian). El Markdown es la fuente de verdad; SQLite es solo índice.
 
@@ -42,7 +42,8 @@ npm run dev
 Para un gateway OpenAI-compatible configura `MIDOR_LLM_PROVIDER`,
 `MIDOR_LLM_BASE_URL`, `MIDOR_LLM_API_KEY` y `MIDOR_LLM_MODEL`. Una configuración
 de entorno explícita tiene prioridad sobre una fila antigua de SQLite. Puedes
-probar catálogo y contrato sin imprimir la key con `npm run llm:probe`.
+prueba la conexión desde **Ajustes → Probar conexión**. La prueba por CLI queda
+deshabilitada porque no puede garantizar el presupuesto durable de la app.
 
 Abre **https://midor.localhost** (Portless; a veces `:1355` si el proxy no usa 443) → **Capturar → Sincronizar vault**.
 

@@ -1,8 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createGoal, listGoals, getGoal } from '@/lib/learning/goal'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+
+const SAFE_GOAL_ERRORS = new Map([
+  ['El título de la meta es obligatorio', 'El título de la meta es obligatorio'],
+  ['Uno o más nodos semilla no existen', 'Uno o más nodos semilla no existen'],
+  [
+    'No hay nodos semilla. Escribe un tema más específico, elige bookmarks del Second Brain, o una hebra de Taxonomy.',
+    'No hay nodos semilla. Escribe un tema más específico, elige bookmarks del Second Brain, o una hebra de Taxonomy.',
+  ],
+])
 
 export async function GET(req: NextRequest) {
   try {
@@ -15,10 +25,7 @@ export async function GET(req: NextRequest) {
     const goals = await listGoals(status ?? undefined)
     return NextResponse.json({ goals })
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('learn.goals.get', e, 'No se pudieron cargar las metas.')
   }
 }
 
@@ -51,9 +58,10 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json({ goal })
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 400 },
-    )
+    const safeMessage = e instanceof Error ? SAFE_GOAL_ERRORS.get(e.message) : undefined
+    if (safeMessage) {
+      return NextResponse.json({ error: safeMessage }, { status: 400 })
+    }
+    return internalApiError('learn.goals.post', e, 'No se pudo crear la meta.')
   }
 }

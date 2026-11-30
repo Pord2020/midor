@@ -7,8 +7,9 @@
  * mcp-server.ts is only a compatibility alias to this same read-only server.
  */
 import { startMidorMcpStdio } from '../../lib/mcp/server'
+import { redactDiagnostic } from '../../lib/redact-diagnostic'
 
 startMidorMcpStdio().catch((err) => {
-  console.error('[midor-mcp]', err instanceof Error ? err.message : err)
+  console.error(`[midor-mcp] ${redactDiagnostic(err)}`)
   process.exit(1)
 })

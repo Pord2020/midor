@@ -4,6 +4,7 @@ import prisma from '@/lib/db'
 import { extractTextFromBuffer } from '@/lib/document-extract'
 import { writeVaultNote } from '@/lib/document-extract'
 import { resolveAllowedVaultPath } from '@/lib/vault-paths'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -116,10 +117,6 @@ export async function POST(req: NextRequest) {
       chars: text.length,
     })
   } catch (e) {
-    console.error('[ingest/file]', e)
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('ingest.file', e, 'No pudimos procesar el archivo.')
   }
 }

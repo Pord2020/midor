@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 // PUT: Replace all categories for a bookmark
 export async function PUT(
@@ -33,9 +34,6 @@ export async function PUT(
 
     return NextResponse.json({ success: true })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to update categories' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.categories.put', err, 'No se pudieron actualizar las categorías.')
   }
 }

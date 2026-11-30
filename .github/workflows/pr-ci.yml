@@ -1,11 +1,13 @@
 # PR / feature-branch CI — no production secrets, no release publish.
-# Triggered on pull_request and push to non-main feature branches.
+# Triggered on pull requests and again on the exact main SHA that can be tagged.
 
 name: PR CI
 
 on:
   pull_request:
     branches: [main, master]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -294,7 +296,6 @@ jobs:
       - name: Build isolated desktop server bundle
         env:
           MIDOR_DESKTOP: '1'
-          MIDOR_SKIP_GIFT_SEED: '1'
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail

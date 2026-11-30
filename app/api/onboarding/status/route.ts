@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/db'
 import { getConfiguredVaultPath } from '@/lib/vault-paths'
+import { readSecret } from '@/lib/desktop-secrets'
+import { providerApiKeySetting } from '@/lib/provider-config'
 import {
   configuredProviderFromSettings,
   isLegacyInstallation,
@@ -19,6 +21,14 @@ export async function GET() {
   const explicit = settings.get(ONBOARDING_KEYS.completed) === '1'
   const legacy = !explicit && isLegacyInstallation({ bookmarkCount, settings: rows })
   const provider = configuredProviderFromSettings(settings)
+  if (provider) {
+    const envKeys = provider === 'anthropic' ? ['ANTHROPIC_API_KEY']
+      : provider === 'openai' ? ['OPENAI_API_KEY']
+        : provider === 'xai' ? ['XAI_API_KEY', 'GROK_API_KEY']
+          : ['GEMINI_API_KEY']
+    const secret = readSecret(...envKeys)
+    if (secret) settings.set(providerApiKeySetting(provider), secret)
+  }
 
   return NextResponse.json({
     completed: explicit || legacy,

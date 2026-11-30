@@ -1,18 +1,20 @@
 /**
  * Secrets persistence for Midor Desktop.
  *
- * Priority for API keys (highest first):
- * 1. Explicit override / Settings UI (SQLite Setting table)
- * 2. process.env (dev .env.local, or vars injected by Tauri)
- * 3. App-data secrets file (desktop): ~/Library/Application Support/…/secrets.env
+ * Source of truth for credentials:
+ * 1. process.env (deployment secret / current process mirror)
+ * 2. App-data secrets file with mode 0600 (desktop BYOK)
  *
  * Never commit secrets. The .app bundle ships without keys; each user
- * configures their own (or migrates once from env → DB).
+ * configures their own. SQLite is deliberately not a secret store because DB
+ * snapshots are portable and routinely backed up.
  */
 
 import fs from 'fs'
 import path from 'path'
 import prisma from '@/lib/db'
+import type { ConfiguredAIProvider } from '@/lib/provider-config'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 
 const SECRET_KEYS = [
   'XAI_API_KEY',
@@ -83,11 +85,11 @@ export function loadSecretsFileIntoEnv(): void {
       }
     }
   } catch (e) {
-    console.warn('[desktop-secrets] load failed:', e)
+    console.warn(`[desktop-secrets] load failed ${redactDiagnostic(e)}`)
   }
 }
 
-/** Persist selected env keys to app-data secrets.env (desktop only). */
+/** Persist selected env keys to app-data secrets.env (mode 0600). */
 export function writeSecretsFile(updates: Record<string, string | undefined>): void {
   const dir = appDataDir()
   fs.mkdirSync(dir, { recursive: true })
@@ -107,54 +109,73 @@ export function writeSecretsFile(updates: Record<string, string | undefined>): v
       .join('\n') +
     '\n'
   fs.writeFileSync(p, body, { mode: 0o600 })
+  fs.chmodSync(p, 0o600)
 }
 
-const DB_KEY_MAP: Record<string, string> = {
-  XAI_API_KEY: 'xaiApiKey',
-  GROK_API_KEY: 'xaiApiKey',
-  OPENAI_API_KEY: 'openaiApiKey',
-  ANTHROPIC_API_KEY: 'anthropicApiKey',
-  GEMINI_API_KEY: 'geminiApiKey',
+const LEGACY_SECRET_SETTINGS: Record<string, readonly string[]> = {
+  xaiApiKey: ['XAI_API_KEY'],
+  openaiApiKey: ['OPENAI_API_KEY'],
+  anthropicApiKey: ['ANTHROPIC_API_KEY'],
+  geminiApiKey: ['GEMINI_API_KEY'],
+  x_oauth_client_id: ['X_OAUTH_CLIENT_ID'],
+  x_oauth_client_secret: ['X_OAUTH_CLIENT_SECRET'],
+}
+
+export function readSecret(...envKeys: string[]): string | undefined {
+  loadSecretsFileIntoEnv()
+  for (const key of envKeys) {
+    const value = process.env[key]?.trim()
+    if (value) return value
+  }
+  return undefined
+}
+
+export function readProviderSecret(provider: ConfiguredAIProvider): string | undefined {
+  switch (provider) {
+    case 'anthropic': return readSecret('ANTHROPIC_API_KEY')
+    case 'openai': return readSecret('OPENAI_API_KEY')
+    case 'xai': return readSecret('XAI_API_KEY', 'GROK_API_KEY')
+    case 'gemini': return readSecret('GEMINI_API_KEY')
+  }
+}
+
+export function persistSecret(envKey: string, value: string | undefined): void {
+  const trimmed = value?.trim()
+  writeSecretsFile({ [envKey]: trimmed })
+  if (trimmed) process.env[envKey] = trimmed
+  else delete process.env[envKey]
 }
 
 /**
- * One-shot: if Setting table lacks API keys but env has them, copy into DB
- * so they survive restarts even without .env.local (desktop).
+ * One-shot copy → verify → delete migration from legacy SQLite secrets.
+ * If persistence or verification fails, the DB row remains and boot fails
+ * closed instead of silently losing credentials.
  */
-export async function migrateEnvKeysToSettings(): Promise<void> {
+export async function migrateLegacySettingsSecrets(): Promise<number> {
   loadSecretsFileIntoEnv()
-  try {
-    for (const [envKey, settingKey] of Object.entries(DB_KEY_MAP)) {
-      const envVal = process.env[envKey]?.trim()
-      if (!envVal) continue
-      const existing = await prisma.setting.findUnique({ where: { key: settingKey } })
-      if (existing?.value) continue
-      await prisma.setting.upsert({
-        where: { key: settingKey },
-        update: { value: envVal },
-        create: { key: settingKey, value: envVal },
-      })
-      console.info(`[desktop-secrets] migrated ${envKey} → Setting.${settingKey}`)
+  let migrated = 0
+  for (const [settingKey, envKeys] of Object.entries(LEGACY_SECRET_SETTINGS)) {
+    const existing = await prisma.setting.findUnique({ where: { key: settingKey } })
+    if (!existing?.value?.trim()) continue
+    const target = envKeys[0]!
+    if (!readSecret(...envKeys)) persistSecret(target, existing.value)
+    if (readSecret(...envKeys) !== existing.value.trim()) {
+      throw new Error(`No se pudo verificar la migración segura de ${settingKey}`)
     }
-    // Provider hint
-    if (process.env.XAI_API_KEY || process.env.GROK_API_KEY) {
-      const p = await prisma.setting.findUnique({ where: { key: 'aiProvider' } })
-      if (!p) {
-        await prisma.setting.create({ data: { key: 'aiProvider', value: 'xai' } })
-      }
-    }
-  } catch (e) {
-    console.warn('[desktop-secrets] migrate failed:', e)
+    await prisma.setting.delete({ where: { key: settingKey } })
+    migrated += 1
   }
+  return migrated
 }
 
 /** Call once at server boot (instrumentation / first API hit). */
 let _bootstrapped = false
 export async function bootstrapDesktopSecrets(): Promise<void> {
   if (_bootstrapped) return
-  _bootstrapped = true
   loadSecretsFileIntoEnv()
-  await migrateEnvKeysToSettings()
+  const migrated = await migrateLegacySettingsSecrets()
+  _bootstrapped = true
+  if (migrated > 0) console.info(`[desktop-secrets] migrated ${migrated} legacy secret setting(s) out of SQLite`)
 }
 
 export { SECRET_KEYS }

@@ -1,0 +1,97 @@
+# Scheduled/manual, non-publishing canary. It uses only generated SQLite data, never
+# repository/user databases, signing keys, provider keys or release endpoints.
+name: Canary Desktop (non-publishing)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 8 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  synthetic-backup-restore:
+    name: Synthetic backup + restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Focused operational tests
+        run: npm run test:backup
+
+      - name: Exercise CLI on generated data only
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB="$RUNNER_TEMP/midor-canary.db"
+          BACKUPS="$RUNNER_TEMP/backups"
+          npm run db:empty -- --out "$DB"
+          npm run db:backup -- --db "$DB" --out "$BACKUPS" --keep 2
+          MANIFEST=$(find "$BACKUPS" -maxdepth 1 -type f -name '*.manifest.json' -print -quit)
+          test -n "$MANIFEST"
+          npm run db:restore -- --db "$DB" --manifest "$MANIFEST" --confirm-app-stopped
+
+  synthetic-desktop-bundle:
+    name: Synthetic desktop bundle smoke
+    runs-on: macos-14
+    timeout-minutes: 60
+    env:
+      MIDOR_DESKTOP: '1'
+      MIDOR_INSECURE_DEV: '0'
+      SOURCE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build server bundle with isolated synthetic DB
+        run: npm run build:desktop
+
+      - name: Build unsigned internal canary app
+        run: >-
+          npx tauri build --bundles app
+          --config '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Fail closed on personal DB or seeded secret artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          SERVER=src-tauri/resources/server
+          test -f "$SERVER/prisma/empty.db"
+          test ! -e "$SERVER/prisma/dev.db"
+          test ! -e "$SERVER/seed-secrets.env"
+          test ! -e src-tauri/resources/seed-secrets.env
+          test -f "$SERVER/SOURCE_SHA" || test -f src-tauri/resources/SOURCE_SHA
+
+      - name: Record non-publishing canary result
+        run: |
+          echo "Canary validation completed for $GITHUB_SHA."
+          echo "No updater manifest, GitHub Release, signed artifact, or public asset was created."
+
+      - name: Retain internal canary for the tested SHA
+        uses: actions/upload-artifact@v4
+        with:
+          name: midor-unsigned-canary-${{ github.sha }}
+          path: src-tauri/target/release/bundle/macos/Midor.app
+          if-no-files-found: error
+          retention-days: 14

@@ -13,6 +13,8 @@ import { prepareE2eEnv } from './tests/qa/prepare-e2e-env'
  */
 const e2e = prepareE2eEnv()
 const baseURL = `http://127.0.0.1:${e2e.port}`
+const e2eUsername = 'midor-e2e'
+const e2ePassword = 'synthetic-e2e-password'
 
 // Write isolation: never reuse by default.
 // Opt-in only for local debug of read-only runs: MIDOR_E2E_REUSE=1
@@ -31,6 +33,9 @@ export default defineConfig({
   globalTeardown: './tests/qa/global-teardown.ts',
   use: {
     baseURL,
+    // Production-like QA keeps the real request boundary enabled. The browser
+    // authenticates with synthetic Basic credentials instead of weakening it.
+    httpCredentials: { username: e2eUsername, password: e2ePassword },
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'off',
@@ -72,6 +77,9 @@ export default defineConfig({
       MIDOR_APP_DATA: e2e.appData,
       MIDOR_SKIP_MIGRATE: '1',
       NODE_ENV: process.env.MIDOR_E2E_DEV === '1' ? process.env.NODE_ENV : 'production',
+      MIDOR_USERNAME: e2eUsername,
+      MIDOR_PASSWORD: e2ePassword,
+      MIDOR_ALLOWED_ORIGINS: baseURL,
       // No reasignamos HOME del usuario; solo paths de app Midor
     },
   },

@@ -39,8 +39,11 @@ npx playwright test tests --reporter=list
 
 ```bash
 npm run test:stress
-npm run llm:probe
 ```
+
+Las pruebas reales de proveedor se ejecutan exclusivamente desde **Ajustes →
+Probar conexión**, donde aplican presupuesto durable y rate limit. El comando
+histórico `npm run llm:probe` falla cerrado y no realiza llamadas pagables.
 
 Escenarios adicionales:
 

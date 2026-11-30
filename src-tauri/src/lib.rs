@@ -5,26 +5,32 @@
 //! (`bundle.externalBin = binaries/node`) y la WebView en http://127.0.0.1:3456.
 
 use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, RunEvent};
+use rand::{RngCore, rngs::OsRng};
+use sha2::{Digest, Sha256};
 
 const PORT: u16 = 3456;
 const HOST: &str = "127.0.0.1";
 
 struct ServerProcess(Mutex<Option<Child>>);
 
-fn port_open() -> bool {
-  TcpStream::connect((HOST, PORT)).is_ok()
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+const LOG_RETENTION: usize = 5;
+
+fn port_open(port: u16) -> bool {
+  TcpStream::connect((HOST, port)).is_ok()
 }
 
-fn wait_for_port(attempts: u32, sleep_ms: u64) -> bool {
+fn wait_for_port(port: u16, attempts: u32, sleep_ms: u64) -> bool {
   for _ in 0..attempts {
-    if port_open() {
+    if port_open(port) {
       return true;
     }
     thread::sleep(Duration::from_millis(sleep_ms));
@@ -152,51 +158,6 @@ fn find_dev_sidecar(bins: &Path) -> Option<PathBuf> {
   None
 }
 
-/// First-run: copy bundled gift seed → app-data secrets.env (if missing).
-///
-/// Look order:
-/// 1. `$RESOURCE/server/seed-secrets.env` (next to server.js)
-/// 2. `$RESOURCE/seed-secrets.env`
-/// 3. `$RESOURCE/resources/seed-secrets.env` (legacy layout)
-fn seed_secrets_if_needed(secrets_path: &Path, server_dir: &Path, app: &AppHandle) {
-  if secrets_path.is_file() {
-    return;
-  }
-
-  let mut candidates: Vec<PathBuf> = vec![
-    server_dir.join("seed-secrets.env"),
-    server_dir.join("resources").join("seed-secrets.env"),
-  ];
-
-  if let Ok(resource_dir) = app.path().resource_dir() {
-    candidates.push(resource_dir.join("seed-secrets.env"));
-    candidates.push(resource_dir.join("server").join("seed-secrets.env"));
-    candidates.push(resource_dir.join("resources").join("seed-secrets.env"));
-  }
-
-  for src in candidates {
-    if !src.is_file() {
-      continue;
-    }
-    match std::fs::copy(&src, secrets_path) {
-      Ok(n) => {
-        #[cfg(unix)]
-        {
-          use std::os::unix::fs::PermissionsExt;
-          let _ = std::fs::set_permissions(secrets_path, std::fs::Permissions::from_mode(0o600));
-        }
-        log::info!(
-          "Gift seed → secrets.env ({} bytes from {})",
-          n,
-          src.display()
-        );
-        return;
-      }
-      Err(e) => log::warn!("No se pudo copiar seed {}: {e}", src.display()),
-    }
-  }
-}
-
 /// Parse simple KEY=VALUE secrets.env (quotes optional).
 fn load_secrets_env(path: &Path) -> Vec<(String, String)> {
   let Ok(raw) = std::fs::read_to_string(path) else {
@@ -223,6 +184,88 @@ fn load_secrets_env(path: &Path) -> Vec<(String, String)> {
     }
   }
   out
+}
+
+fn rotate_log(path: &Path) -> Result<(), String> {
+  let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+  if size < MAX_LOG_BYTES { return Ok(()); }
+  for index in (1..LOG_RETENTION).rev() {
+    let from = path.with_extension(format!("log.{index}"));
+    let to = path.with_extension(format!("log.{}", index + 1));
+    if from.exists() { let _ = std::fs::rename(from, to); }
+  }
+  std::fs::rename(path, path.with_extension("log.1"))
+    .map_err(|e| format!("no se pudo rotar server.log: {e}"))
+}
+
+fn redact_log_line(input: &str, redactions: &[String]) -> String {
+  let mut safe = input.to_string();
+  for secret in redactions {
+    if !secret.is_empty() { safe = safe.replace(secret, "[REDACTED]"); }
+  }
+
+  // Defense in depth for diagnostics produced by framework/dependencies. The
+  // known secret values above remain the primary boundary; these markers stop
+  // common credentials that were not part of secrets.env from reaching disk.
+  for marker in ["bearer ", "api_key=", "apikey=", "token=", "password=", "secret="] {
+    let mut scan_from = 0;
+    loop {
+      let lowercase = safe[scan_from..].to_ascii_lowercase();
+      let Some(relative_start) = lowercase.find(marker) else { break };
+      let start = scan_from + relative_start;
+      let value_start = start + marker.len();
+      let value_end = safe[value_start..]
+        .find(|ch: char| ch.is_whitespace() || [',', ';', '"', '\''].contains(&ch))
+        .map(|offset| value_start + offset)
+        .unwrap_or(safe.len());
+      if value_end == value_start { break; }
+      safe.replace_range(value_start..value_end, "[REDACTED]");
+      scan_from = value_start + "[REDACTED]".len();
+      if scan_from >= safe.len() { break; }
+    }
+  }
+  safe
+}
+
+fn append_log_line(path: &Path, safe: &str) -> Result<(), String> {
+  let current = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+  if current.saturating_add(safe.len() as u64 + 1) > MAX_LOG_BYTES {
+    rotate_log(path)?;
+  }
+  let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)
+    .map_err(|e| format!("no se pudo abrir server.log: {e}"))?;
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+      .map_err(|e| format!("no se pudo proteger server.log: {e}"))?;
+  }
+  writeln!(file, "{safe}").map_err(|e| format!("no se pudo escribir server.log: {e}"))
+}
+
+fn truncate_log_line(mut safe: String) -> String {
+  const MAX_LINE_BYTES: usize = 16 * 1024;
+  if safe.len() <= MAX_LINE_BYTES { return safe; }
+  let mut end = MAX_LINE_BYTES;
+  while !safe.is_char_boundary(end) { end -= 1; }
+  safe.truncate(end);
+  safe.push_str(" [TRUNCATED]");
+  safe
+}
+
+fn spawn_redacted_log<R: Read + Send + 'static>(
+  reader: R,
+  path: PathBuf,
+  redactions: Vec<String>,
+  writer_lock: Arc<Mutex<()>>,
+) {
+  thread::spawn(move || {
+    for line in BufReader::new(reader).lines().map_while(Result::ok) {
+      let safe = truncate_log_line(redact_log_line(&line, &redactions));
+      let Ok(_guard) = writer_lock.lock() else { return };
+      let _ = append_log_line(&path, &safe);
+    }
+  });
 }
 
 /// Localiza el directorio del servidor Next empaquetado.
@@ -262,20 +305,29 @@ fn resolve_server_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Arranca (o espera) el servidor Next de Midor.
-fn ensure_server(app: &AppHandle) -> Result<(), String> {
-  if port_open() {
-    log::info!("Midor server ya está en {HOST}:{PORT}");
-    return Ok(());
-  }
-
+fn ensure_server(app: &AppHandle, session_token: Option<&str>) -> Result<u16, String> {
   // En debug, beforeDevCommand (`npm run dev`) levanta Next — solo esperamos.
   if cfg!(debug_assertions) {
+    if port_open(PORT) {
+      log::info!("Next dev disponible en {HOST}:{PORT}");
+      return Ok(PORT);
+    }
     log::info!("Esperando next dev en {HOST}:{PORT}…");
-    if wait_for_port(180, 250) {
-      return Ok(());
+    if wait_for_port(PORT, 180, 250) {
+      return Ok(PORT);
     }
     return Err(format!(
       "Next.js no respondió en http://{HOST}:{PORT}. ¿Falló `npm run dev`?"
+    ));
+  }
+
+  let session_token = session_token.ok_or("Falta nonce de sesión desktop")?;
+  // X OAuth requires the redirect URI (including port) to exactly match the
+  // registered callback. Keep 3456 stable and fail closed if another process
+  // already owns it; the nonce proof below also closes a bind race.
+  if port_open(PORT) {
+    return Err(format!(
+      "El puerto local {PORT} ya está ocupado. Cierra el otro proceso antes de abrir Midor."
     ));
   }
 
@@ -320,29 +372,12 @@ fn ensure_server(app: &AppHandle) -> Result<(), String> {
   let vault = default_vault_path();
 
   let node = resolve_node_bin(app)?;
-  log::info!(
-    "Arrancando Midor server\n  node={}\n  cwd={}\n  db={}\n  vault={}\n  log={}",
-    node.display(),
-    server_dir.display(),
-    db_path.display(),
-    vault.display(),
-    log_path.display()
-  );
+  log::info!("Arrancando sidecar Midor con datos locales aislados");
+  rotate_log(&log_path)?;
 
-  let log_file = std::fs::OpenOptions::new()
-    .create(true)
-    .append(true)
-    .open(&log_path)
-    .map_err(|e| format!("no se pudo abrir {}: {e}", log_path.display()))?;
-  let log_err = log_file
-    .try_clone()
-    .map_err(|e| format!("clone log fd: {e}"))?;
-
-  // secrets.env en app-data. Gift builds ship seed-secrets.env inside the
-  // server bundle; first launch copies it so she never pastes an API key.
-  // Never overwrite an existing secrets.env (user/custom keys win).
+  // secrets.env in app-data contains only user-supplied configuration. Release
+  // bundles never seed reusable provider credentials.
   let secrets_path = data_dir.join("secrets.env");
-  seed_secrets_if_needed(&secrets_path, &server_dir, app);
   let secret_pairs = load_secrets_env(&secrets_path);
 
   let mut cmd = Command::new(&node);
@@ -358,16 +393,19 @@ fn ensure_server(app: &AppHandle) -> Result<(), String> {
     )
     .env("MIDOR_VAULT_PATH", vault.as_os_str())
     .env("MIDOR_APP_DATA", data_dir.as_os_str())
+    .env("MIDOR_DESKTOP", "1")
+    .env("MIDOR_DESKTOP_SESSION_TOKEN", session_token)
+    .env("MIDOR_ALLOWED_ORIGINS", format!("http://{HOST}:{PORT}"))
     // Evitar que el sidecar herede un NODE_OPTIONS raro del sistema
     .env_remove("NODE_OPTIONS")
-    .stdout(Stdio::from(log_file))
-    .stderr(Stdio::from(log_err));
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
 
   for (k, v) in &secret_pairs {
     cmd.env(k, v);
   }
 
-  let child = cmd
+  let mut child = cmd
     .spawn()
     .map_err(|e| {
       format!(
@@ -376,19 +414,71 @@ fn ensure_server(app: &AppHandle) -> Result<(), String> {
       )
     })?;
 
+  let mut redactions = secret_pairs.iter().map(|(_, value)| value.clone()).collect::<Vec<_>>();
+  redactions.extend([
+    session_token.to_string(),
+    data_dir.to_string_lossy().to_string(),
+    server_dir.to_string_lossy().to_string(),
+    db_path.to_string_lossy().to_string(),
+    vault.to_string_lossy().to_string(),
+  ]);
+  let log_writer_lock = Arc::new(Mutex::new(()));
+  if let Some(stdout) = child.stdout.take() {
+    spawn_redacted_log(stdout, log_path.clone(), redactions.clone(), log_writer_lock.clone());
+  }
+  if let Some(stderr) = child.stderr.take() {
+    spawn_redacted_log(stderr, log_path.clone(), redactions, log_writer_lock);
+  }
+
   if let Some(state) = app.try_state::<ServerProcess>() {
     *state.0.lock().map_err(|e| e.to_string())? = Some(child);
   }
 
-  if wait_for_port(120, 150) {
-    return Ok(());
+  if wait_for_verified_server(PORT, session_token, 120, 150) {
+    return Ok(PORT);
   }
   Err(format!(
-    "El servidor Midor no abrió el puerto {PORT}.\n\
+    "El servidor Midor no abrió el puerto local 3456 o no demostró la sesión.\n\
      Revisá better-sqlite3 (rebuild con el sidecar en build:desktop).\n\
      Log: {}",
     log_path.display()
   ))
+}
+
+fn random_session_token() -> String {
+  let mut bytes = [0u8; 32];
+  OsRng.fill_bytes(&mut bytes);
+  bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn expected_session_proof(token: &str) -> String {
+  let digest = Sha256::digest(token.as_bytes());
+  digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn health_request(port: u16) -> String {
+  format!("GET /api/desktop/health HTTP/1.1\r\nHost: {HOST}:{port}\r\nConnection: close\r\n\r\n")
+}
+
+fn server_proves_session(port: u16, token: &str) -> bool {
+  let Ok(mut stream) = TcpStream::connect((HOST, port)) else { return false };
+  let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+  let request = health_request(port);
+  if stream.write_all(request.as_bytes()).is_err() { return false; }
+  let mut response = String::new();
+  if stream.read_to_string(&mut response).is_err() { return false; }
+  let proof = expected_session_proof(token);
+  response.starts_with("HTTP/1.1 200") && response
+    .lines()
+    .any(|line| line.trim().eq_ignore_ascii_case(&format!("x-midor-session-proof: {proof}")))
+}
+
+fn wait_for_verified_server(port: u16, token: &str, attempts: u32, sleep_ms: u64) -> bool {
+  for _ in 0..attempts {
+    if server_proves_session(port, token) { return true; }
+    thread::sleep(Duration::from_millis(sleep_ms));
+  }
+  false
 }
 
 fn kill_server(app: &AppHandle) {
@@ -400,6 +490,69 @@ fn kill_server(app: &AppHandle) {
         log::info!("Midor server detenido");
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn desktop_session_proof_is_stable_sha256_without_echoing_nonce() {
+    let nonce = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let proof = expected_session_proof(nonce);
+    assert_eq!(proof.len(), 64);
+    assert_eq!(proof, "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e");
+    assert!(!proof.contains(nonce));
+  }
+
+  #[test]
+  fn health_probe_never_discloses_the_session_nonce() {
+    let token = random_session_token();
+    let request = health_request(49152);
+    assert!(!request.contains(&token));
+    assert!(!request.to_ascii_lowercase().contains("authorization"));
+  }
+
+  #[test]
+  fn release_nonce_has_256_bits_of_hex_material() {
+    let first = random_session_token();
+    let second = random_session_token();
+    assert_eq!(first.len(), 64);
+    assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
+    assert_ne!(first, second);
+  }
+
+  #[test]
+  fn log_redaction_covers_known_values_and_common_credential_markers() {
+    let line = "path=/Users/alice token=abc Bearer xyz API_KEY=key password=hunter2";
+    let safe = redact_log_line(line, &["/Users/alice".into()]);
+    assert_eq!(safe.contains("/Users/alice"), false);
+    for secret in ["abc", "xyz", "key", "hunter2"] {
+      assert_eq!(safe.contains(secret), false);
+    }
+    assert!(safe.matches("[REDACTED]").count() >= 5);
+  }
+
+  #[test]
+  fn log_rotation_is_enforced_while_writing() {
+    let dir = std::env::temp_dir().join(format!("midor-log-test-{}", random_session_token()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("server.log");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(MAX_LOG_BYTES).unwrap();
+    append_log_line(&path, "next line").unwrap();
+    assert!(path.with_extension("log.1").is_file());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "next line\n");
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn log_truncation_preserves_utf8_boundaries() {
+    let safe = truncate_log_line("é".repeat(9_000));
+    assert!(safe.ends_with(" [TRUNCATED]"));
+    assert!(safe.is_char_boundary(safe.len()));
+    assert!(safe.len() <= 16 * 1024 + " [TRUNCATED]".len());
   }
 }
 
@@ -420,11 +573,25 @@ pub fn run() {
       }
 
       let handle = app.handle().clone();
-      if let Err(e) = ensure_server(&handle) {
-        log::error!("{e}");
-        if !cfg!(debug_assertions) {
-          return Err(e.into());
+      let session_token = (!cfg!(debug_assertions)).then(random_session_token);
+      let port = match ensure_server(&handle, session_token.as_deref()) {
+        Ok(port) => port,
+        Err(e) => {
+          log::error!("{e}");
+          if !cfg!(debug_assertions) { return Err(e.into()); }
+          PORT
         }
+      };
+
+      if let Some(window) = app.get_webview_window("main") {
+        if let Some(token) = session_token {
+          let bootstrap = format!("http://{HOST}:{port}/?midor_session={token}");
+          window.navigate(bootstrap.parse().map_err(|e| format!("URL desktop inválida: {e}"))?)?;
+        } else {
+          let dev_url = format!("http://{HOST}:{PORT}");
+          window.navigate(dev_url.parse().map_err(|e| format!("URL dev inválida: {e}"))?)?;
+        }
+        window.show()?;
       }
 
       Ok(())

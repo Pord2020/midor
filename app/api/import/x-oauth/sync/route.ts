@@ -9,6 +9,7 @@ import {
   importFromManualPayload,
 } from '@/lib/x/import'
 import { getConnectionStatus } from '@/lib/x/oauth'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -90,9 +91,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('x-oauth.sync.post', e, 'No se pudo completar la importación desde X.')
   }
 }

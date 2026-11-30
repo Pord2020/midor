@@ -11,6 +11,7 @@ import { resolveAIClient } from '@/lib/ai-client'
 import { getActiveModel } from '@/lib/settings'
 import { exportLearningGraphToVault } from './export-taxonomy'
 import { isAssessmentLikeNode } from './path'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 
 type ConceptRow = {
   id: string
@@ -267,7 +268,7 @@ Reglas estrictas:
         }
       }
     } catch (err) {
-      console.warn('[prereqs] AI batch failed for area', concepts[0]?.area, err)
+      console.warn(`[prereqs] AI batch failed area=${concepts[0]?.area ?? 'unknown'} ${redactDiagnostic(err)}`)
     }
   }
   return created

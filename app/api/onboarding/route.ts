@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
 import { streamAskAnswer } from '@/lib/ask'
-import { writeSecretsFile } from '@/lib/desktop-secrets'
+import { persistSecret, readSecret, writeSecretsFile } from '@/lib/desktop-secrets'
 import {
   defaultProviderModel,
   providerApiKeySetting,
@@ -34,6 +34,22 @@ type Provider = ConfiguredAIProvider
 const PROVIDERS = new Set<Provider>(['anthropic', 'openai', 'xai', 'gemini'])
 const activeProviderChecks = new Map<string, Promise<ProviderVerificationResult>>()
 
+const PROVIDER_SECRET_ENV: Record<Provider, readonly string[]> = {
+  anthropic: ['ANTHROPIC_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+  xai: ['XAI_API_KEY', 'GROK_API_KEY'],
+  gemini: ['GEMINI_API_KEY'],
+}
+
+function attachProviderSecret(settings: Map<string, string>): Map<string, string> {
+  const copy = new Map(settings)
+  const provider = copy.get('aiProvider') as Provider | undefined
+  if (!provider || !PROVIDERS.has(provider)) return copy
+  const secret = readSecret(...PROVIDER_SECRET_ENV[provider])
+  if (secret) copy.set(providerApiKeySetting(provider), secret)
+  return copy
+}
+
 async function upsert(key: string, value: string) {
   await prisma.setting.upsert({ where: { key }, update: { value }, create: { key, value } })
 }
@@ -55,10 +71,11 @@ function validateVault(requested: string): { ok: true; path: string } | { ok: fa
     fs.writeFileSync(probe, 'Midor write check', { flag: 'wx' })
     fs.unlinkSync(probe)
     return { ok: true, path: real }
-  } catch (error) {
+  } catch {
+    console.warn('[onboarding.vault] vault verification failed')
     return {
       ok: false,
-      error: `Midor no puede leer y escribir este vault: ${error instanceof Error ? error.message : String(error)}`,
+      error: 'Midor no puede leer y escribir este vault. Revisa permisos y vuelve a intentar.',
     }
   }
 }
@@ -170,8 +187,9 @@ export async function POST(request: NextRequest) {
     ])
     const stamp = providerVerificationStamp(nextSettings)
     if (!stamp) return NextResponse.json({ error: 'No se pudo sellar la configuración verificada.' }, { status: 500 })
+    persistSecret(PROVIDER_SECRET_ENV[selected][0]!, candidateKey)
     await prisma.$transaction([
-      prisma.setting.upsert({ where: { key: providerApiKeySetting(selected) }, update: { value: candidateKey }, create: { key: providerApiKeySetting(selected), value: candidateKey } }),
+      prisma.setting.deleteMany({ where: { key: providerApiKeySetting(selected) } }),
       prisma.setting.upsert({ where: { key: 'aiProvider' }, update: { value: selected }, create: { key: 'aiProvider', value: selected } }),
       prisma.setting.upsert({ where: { key: modelKey }, update: { value: model }, create: { key: modelKey, value: model } }),
       prisma.setting.upsert({ where: { key: ONBOARDING_KEYS.providerVerified }, update: { value: stamp }, create: { key: ONBOARDING_KEYS.providerVerified, value: stamp } }),
@@ -183,8 +201,7 @@ export async function POST(request: NextRequest) {
 
   if (action === 'vault') {
     if (typeof body.path !== 'string') return NextResponse.json({ error: 'Escribe la ruta del vault.' }, { status: 400 })
-    const hostname = new URL(request.url).hostname
-    if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(hostname)) {
+    if (process.env.NODE_ENV === 'production' && process.env.MIDOR_DESKTOP !== '1') {
       return NextResponse.json({ error: 'El vault sólo se puede conectar desde la app local.' }, { status: 403 })
     }
     const checked = validateVault(body.path)
@@ -227,7 +244,7 @@ export async function POST(request: NextRequest) {
     if (!sourceRow) return NextResponse.json({ error: 'Primero importa y verifica una fuente.' }, { status: 409 })
     const bookmark = await prisma.bookmark.findUnique({ where: { id: sourceRow.value } })
     if (!bookmark) return NextResponse.json({ error: 'La fuente verificada ya no está en el índice.' }, { status: 409 })
-    const allSettings = new Map((await prisma.setting.findMany()).map((row) => [row.key, row.value]))
+    const allSettings = attachProviderSecret(new Map((await prisma.setting.findMany()).map((row) => [row.key, row.value])))
     if (!isProviderVerified(allSettings)) {
       return NextResponse.json({ error: 'Vuelve a probar el proveedor activo antes de preguntar.' }, { status: 409 })
     }
@@ -247,7 +264,7 @@ export async function POST(request: NextRequest) {
 
   if (action === 'complete') {
     const rows = await prisma.setting.findMany()
-    const settings = new Map(rows.map((row) => [row.key, row.value]))
+    const settings = attachProviderSecret(new Map(rows.map((row) => [row.key, row.value])))
     const milestones = milestonesFromSettings(settings)
     if (!canCompleteOnboarding(milestones)) {
       return NextResponse.json({ error: 'Completa y verifica todos los pasos antes de terminar.', milestones }, { status: 409 })

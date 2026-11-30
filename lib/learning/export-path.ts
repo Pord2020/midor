@@ -5,6 +5,17 @@ import fs from 'fs'
 import path from 'path'
 import prisma from '@/lib/db'
 import { DEFAULT_VAULT_PATH, resolveAllowedVaultPath } from '@/lib/vault-paths'
+import { assertSafeFamilyKey } from '@/lib/learning/validators'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
+
+export function resolveLearningPathFile(dir: string, familyKey: string, version: number): string {
+  assertSafeFamilyKey(familyKey)
+  if (!Number.isSafeInteger(version) || version < 1) throw new Error('version inválida')
+  const resolvedDir = path.resolve(dir)
+  const abs = path.resolve(resolvedDir, `${familyKey}-v${version}.md`)
+  if (!abs.startsWith(`${resolvedDir}${path.sep}`)) throw new Error('Ruta de exportación inválida')
+  return abs
+}
 
 export async function exportPathToVault(pathId: string): Promise<string | null> {
   const lp = await prisma.learningPath.findUnique({
@@ -25,16 +36,17 @@ export async function exportPathToVault(pathId: string): Promise<string | null> 
 
   const vaultRes = resolveAllowedVaultPath(process.env.MIDOR_VAULT_PATH ?? DEFAULT_VAULT_PATH)
   if (!vaultRes.ok) {
-    console.warn('[export-path] vault no permitido:', vaultRes.error)
+    console.warn(`[export-path] vault rejected ${redactDiagnostic(vaultRes.error)}`)
     return null
   }
   const vaultRoot = vaultRes.path
   const dir = path.join(vaultRoot, 'wiki', 'learning', 'paths')
   fs.mkdirSync(dir, { recursive: true })
 
+  assertSafeFamilyKey(lp.familyKey)
   const fileName = `${lp.familyKey}-v${lp.version}.md`
   const rel = `wiki/learning/paths/${fileName}`
-  const abs = path.join(dir, fileName)
+  const abs = resolveLearningPathFile(dir, lp.familyKey, lp.version)
 
   const lines: string[] = [
     '---',

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { exportAllBookmarksCsv, exportBookmarksJson, exportCategoryAsZip } from '@/lib/exporter'
+import { internalApiError } from '@/lib/api-error'
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const { searchParams } = new URL(request.url)
@@ -24,11 +25,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         },
       })
     } catch (err) {
-      console.error('CSV export error:', err)
-      return NextResponse.json(
-        { error: `Failed to export CSV: ${err instanceof Error ? err.message : String(err)}` },
-        { status: 500 }
-      )
+      return internalApiError('export.csv', err, 'No pudimos exportar el CSV.')
     }
   }
 
@@ -43,11 +40,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         },
       })
     } catch (err) {
-      console.error('JSON export error:', err)
-      return NextResponse.json(
-        { error: `Failed to export JSON: ${err instanceof Error ? err.message : String(err)}` },
-        { status: 500 }
-      )
+      return internalApiError('export.json', err, 'No pudimos exportar el JSON.')
     }
   }
 
@@ -82,11 +75,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         },
       })
     } catch (err) {
-      console.error('ZIP export error:', err)
-      return NextResponse.json(
-        { error: `Failed to export ZIP: ${err instanceof Error ? err.message : String(err)}` },
-        { status: 500 }
-      )
+      return internalApiError('export.zip', err, 'No pudimos exportar el ZIP.')
     }
   }
 

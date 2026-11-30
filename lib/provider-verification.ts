@@ -4,6 +4,7 @@ import { AnthropicAIClient, OpenAIAIClient, type AIClient } from './ai-client'
 import { GEMINI_OPENAI_BASE_URL } from './gemini-auth'
 import { XAI_BASE_URL } from './xai-auth'
 import type { ConfiguredAIProvider } from './provider-config'
+import { reserveUsage } from './usage-budget'
 
 const OPENAI_BASE_URL = 'https://api.openai.com/v1'
 
@@ -63,6 +64,10 @@ export async function verifyProviderCandidate(
   factory: ProviderClientFactory = createCandidateProviderClient,
 ): Promise<ProviderVerificationResult> {
   try {
+    if (factory === createCandidateProviderClient) {
+      await reserveUsage('ai_requests', 1, `verify-${input.provider}`)
+      await reserveUsage('ai_output_tokens', 5, `verify-${input.provider}`)
+    }
     const client = factory({ provider: input.provider, key: input.key })
     const result = await client.createMessage({
       model: input.model,

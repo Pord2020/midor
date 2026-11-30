@@ -4,7 +4,8 @@
  */
 import fs from 'fs'
 import prisma from '@/lib/db'
-import { secretsEnvPath, parseEnvFile, writeSecretsFile, loadSecretsFileIntoEnv } from '@/lib/desktop-secrets'
+import { secretsEnvPath, parseEnvFile, readSecret, writeSecretsFile, loadSecretsFileIntoEnv } from '@/lib/desktop-secrets'
+import { reserveUsage } from '@/lib/usage-budget'
 import {
   addOauthSession,
   generatePkce as pureGeneratePkce,
@@ -84,13 +85,9 @@ export async function getClientCredentials(): Promise<{
   clientSecret: string | null
 }> {
   loadSecretsFileIntoEnv()
-  const [idRow, secretRow] = await Promise.all([
-    prisma.setting.findUnique({ where: { key: 'x_oauth_client_id' } }),
-    prisma.setting.findUnique({ where: { key: 'x_oauth_client_secret' } }),
-  ])
   return {
-    clientId: process.env.X_OAUTH_CLIENT_ID || idRow?.value || null,
-    clientSecret: process.env.X_OAUTH_CLIENT_SECRET || secretRow?.value || null,
+    clientId: readSecret('X_OAUTH_CLIENT_ID') || null,
+    clientSecret: readSecret('X_OAUTH_CLIENT_SECRET') || null,
   }
 }
 
@@ -191,16 +188,25 @@ function basicAuthHeader(clientId: string, clientSecret: string | null): Record<
   return { Authorization: `Basic ${token}` }
 }
 
-export async function exchangeCode(params: {
+type ExchangeParams = {
   code: string
   redirectUri: string
   verifier: string
-}): Promise<{
+}
+
+type ExchangedTokens = {
   access_token: string
   refresh_token?: string
   expires_in?: number
   scope?: string
-}> {
+}
+
+const OAUTH_BUDGET_RESERVED = Symbol('oauth-budget-reserved')
+
+async function exchangeCodeRequest(
+  params: ExchangeParams,
+  reservation?: typeof OAUTH_BUDGET_RESERVED,
+): Promise<ExchangedTokens> {
   const { clientId, clientSecret } = await getClientCredentials()
   if (!clientId) throw new Error('X OAuth Client ID no configurado')
 
@@ -212,6 +218,9 @@ export async function exchangeCode(params: {
     client_id: clientId,
   })
 
+  if (reservation !== OAUTH_BUDGET_RESERVED) {
+    await reserveUsage('x_api_requests', 1, 'x-oauth-exchange')
+  }
   const res = await fetchWithTimeout(TOKEN_URL, {
     method: 'POST',
     headers: {
@@ -221,15 +230,13 @@ export async function exchangeCode(params: {
     body,
   })
   if (!res.ok) {
-    const t = await res.text().catch(() => '')
-    throw new Error(`Token exchange falló (${res.status}): ${t.slice(0, 200)}`)
+    throw new Error(`Token exchange falló (${res.status})`)
   }
-  return res.json() as Promise<{
-    access_token: string
-    refresh_token?: string
-    expires_in?: number
-    scope?: string
-  }>
+  return res.json() as Promise<ExchangedTokens>
+}
+
+export async function exchangeCode(params: ExchangeParams): Promise<ExchangedTokens> {
+  return exchangeCodeRequest(params)
 }
 
 export async function refreshAccessToken(refreshToken: string): Promise<{
@@ -246,6 +253,7 @@ export async function refreshAccessToken(refreshToken: string): Promise<{
     client_id: clientId,
   })
 
+  await reserveUsage('x_api_requests', 1, 'x-oauth-refresh')
   const res = await fetchWithTimeout(TOKEN_URL, {
     method: 'POST',
     headers: {
@@ -398,11 +406,19 @@ export async function getValidAccessToken(): Promise<string | null> {
   return t.accessToken
 }
 
-export async function fetchMe(accessToken: string): Promise<{
+type XIdentity = {
   id: string
   name: string
   username: string
-}> {
+}
+
+async function fetchMeRequest(
+  accessToken: string,
+  reservation?: typeof OAUTH_BUDGET_RESERVED,
+): Promise<XIdentity> {
+  if (reservation !== OAUTH_BUDGET_RESERVED) {
+    await reserveUsage('x_api_requests', 1, 'x-users-me')
+  }
   const res = await fetchWithTimeout('https://api.x.com/2/users/me?user.fields=name,username', {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
@@ -411,17 +427,45 @@ export async function fetchMe(accessToken: string): Promise<{
   return data.data
 }
 
+export async function fetchMe(accessToken: string): Promise<XIdentity> {
+  return fetchMeRequest(accessToken)
+}
+
+/**
+ * Complete the callback under one durable two-request reservation. Persist the
+ * issued token immediately, before users/me, so a transport failure never
+ * leaves a live remote token that Midor has forgotten and cannot revoke.
+ */
+export async function completeOauthConnection(params: ExchangeParams): Promise<{
+  tokens: ExchangedTokens
+  identity: XIdentity
+}> {
+  await reserveUsage('x_api_requests', 2, 'x-oauth-connect')
+  const tokens = await exchangeCodeRequest(params, OAUTH_BUDGET_RESERVED)
+  storeTokens(tokens)
+  const identity = await fetchMeRequest(tokens.access_token, OAUTH_BUDGET_RESERVED)
+  storeTokens({
+    ...tokens,
+    userId: identity.id,
+    username: identity.username,
+    name: identity.name,
+  })
+  return { tokens, identity }
+}
+
 export async function disconnectX(): Promise<void> {
   const t = readStoredTokens()
   const { clientId, clientSecret } = await getClientCredentials()
-  if (t.accessToken && clientId) {
+  if (t.accessToken) {
     try {
+      if (!clientId) throw new Error('Falta Client ID para revocar el token de X')
       const body = new URLSearchParams({
         token: t.accessToken,
         token_type_hint: 'access_token',
         client_id: clientId,
       })
-      await fetchWithTimeout(REVOKE_URL, {
+      await reserveUsage('x_security_requests', 1, 'x-oauth-revoke')
+      const response = await fetchWithTimeout(REVOKE_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -429,8 +473,16 @@ export async function disconnectX(): Promise<void> {
         },
         body,
       })
-    } catch {
-      /* best effort */
+      if (!response.ok) throw new Error(`Revocación X falló (${response.status})`)
+    } catch (error) {
+      await prisma.setting.upsert({
+        where: { key: 'x_connection_status' },
+        create: { key: 'x_connection_status', value: 'error' },
+        update: { value: 'error' },
+      })
+      // Preserve the credential so the user can retry revocation instead of
+      // receiving a false “disconnected” while the remote token remains live.
+      throw error
     }
   }
   clearTokens()
@@ -481,6 +533,19 @@ export async function getConnectionStatus(): Promise<XConnectionStatus> {
       hasClientId: Boolean(clientId),
       scopes: SCOPES,
       error: 'Token expirado sin refresh token; reconecta X.',
+    }
+  }
+
+  if (statusRow?.value === 'error') {
+    return {
+      status: 'error',
+      username: t.username,
+      name: t.name,
+      userId: t.userId,
+      lastSync: lastSync?.value ?? null,
+      hasClientId: Boolean(clientId),
+      scopes: SCOPES,
+      error: 'Conexión incompleta o revocación pendiente; reintenta la operación.',
     }
   }
 

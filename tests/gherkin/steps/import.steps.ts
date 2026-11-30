@@ -56,6 +56,14 @@ When('importo vía API oficial con fetch sintético multipágina', async functio
   const page2 = JSON.parse(
     fs.readFileSync(path.join(gherkinPaths.xFixtures, 'bookmarks-page2.json'), 'utf8'),
   )
+  // The feature is about a rolling seven-day window. Keep static fixture
+  // content, but place its posts inside that window so the scenario does not
+  // expire as wall-clock time advances.
+  for (const [page, daysAgo] of [[page1, 1], [page2, 2]] as const) {
+    for (const tweet of page.data ?? []) {
+      tweet.created_at = new Date(Date.now() - daysAgo * 86_400_000).toISOString()
+    }
+  }
   let calls = 0
   const fetchImpl = async (url: string | URL) => {
     calls++

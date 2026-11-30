@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 const DEFAULT_PAGE = 1
 const DEFAULT_LIMIT = 24
@@ -22,11 +23,7 @@ export async function DELETE(): Promise<NextResponse> {
     ])
     return NextResponse.json({ success: true })
   } catch (err) {
-    console.error('Clear bookmarks error:', err)
-    return NextResponse.json(
-      { error: `Failed to clear bookmarks: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.delete', err, 'No se pudieron eliminar los marcadores.')
   }
 }
 
@@ -152,10 +149,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       nextCursor,
     })
   } catch (err) {
-    console.error('Bookmarks fetch error:', err)
-    return NextResponse.json(
-      { error: `Failed to fetch bookmarks: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.get', err, 'No se pudieron cargar los marcadores.')
   }
 }

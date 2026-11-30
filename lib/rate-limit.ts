@@ -12,12 +12,13 @@ interface RateLimitEntry {
 const store = new Map<string, RateLimitEntry>()
 
 // Clean up stale entries every 5 minutes
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const now = Date.now()
   for (const [key, entry] of store) {
     if (entry.resetAt < now) store.delete(key)
   }
 }, 5 * 60 * 1000)
+cleanupTimer.unref()
 
 export interface RateLimitOptions {
   /** Maximum requests in the window */

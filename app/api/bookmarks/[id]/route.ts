@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -86,11 +87,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
       filePath,
     })
   } catch (e) {
-    console.error('[bookmarks/id DELETE]', e)
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('bookmarks.id.delete', e, 'No se pudo eliminar el nodo.')
   }
 }
 
@@ -109,9 +106,6 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     }
     return NextResponse.json(bookmark)
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : String(e) },
-      { status: 500 },
-    )
+    return internalApiError('bookmarks.id.get', e, 'No se pudo cargar el nodo.')
   }
 }

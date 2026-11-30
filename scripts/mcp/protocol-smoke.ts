@@ -6,6 +6,7 @@ import path from 'path'
 import Database from 'better-sqlite3'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { redactDiagnostic } from '../../lib/redact-diagnostic'
 
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'midor-mcp-protocol-'))
@@ -59,6 +60,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error)
+  console.error(redactDiagnostic(error))
   process.exit(1)
 })

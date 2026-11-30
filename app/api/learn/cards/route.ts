@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 import prisma from '@/lib/db'
 import { generateCardsForBookmark, reviewCard } from '@/lib/learning'
 
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest) {
         const cards = await generateCardsForBookmark(c.id, 2)
         all.push(...cards)
       } catch (e) {
-        console.error('card gen failed', c.id, e)
+        console.error(`[learn.cards] card=${c.id} ${redactDiagnostic(e)}`)
       }
     }
     return NextResponse.json({ cards: all, concepts: concepts.length })

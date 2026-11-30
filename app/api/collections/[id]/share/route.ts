@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -30,11 +31,7 @@ export async function GET(_request: NextRequest, { params }: Params): Promise<Ne
       },
     })
   } catch (err) {
-    console.error('[share GET] error:', err)
-    return NextResponse.json(
-      { error: `Failed to fetch share info: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('collections.share.get', err, 'No se pudo cargar el enlace compartido.')
   }
 }
 
@@ -96,11 +93,7 @@ export async function POST(_request: NextRequest, { params }: Params): Promise<N
       { status: 201 }
     )
   } catch (err) {
-    console.error('[share POST] error:', err)
-    return NextResponse.json(
-      { error: `Failed to create share link: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('collections.share.post', err, 'No se pudo crear el enlace compartido.')
   }
 }
 
@@ -122,10 +115,6 @@ export async function DELETE(_request: NextRequest, { params }: Params): Promise
       return NextResponse.json({ ok: true })
     }
 
-    console.error('[share DELETE] error:', err)
-    return NextResponse.json(
-      { error: `Failed to remove share link: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('collections.share.delete', err, 'No se pudo eliminar el enlace compartido.')
   }
 }

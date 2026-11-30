@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { captureUrl, detectKind, type UrlKind } from '@/lib/url-ingest'
 import { resolveAllowedVaultPath } from '@/lib/vault-paths'
+import { internalApiError } from '@/lib/api-error'
 
 /**
  * POST /api/ingest/url — capture and, where supported, enrich a URL in raw/.
@@ -55,9 +56,11 @@ export async function POST(request: NextRequest) {
     if (err instanceof Error && err.name === 'AbortError') {
       return NextResponse.json({ error: 'Captura cancelada' }, { status: 499 })
     }
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
-      { status: 400 },
+    return internalApiError(
+      'ingest-url',
+      err,
+      'No pudimos capturar esa URL. Verifica que sea pública y vuelve a intentar.',
+      400,
     )
   }
 }

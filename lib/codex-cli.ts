@@ -4,12 +4,14 @@ import { readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { randomUUID } from 'crypto'
+import { reserveUsage } from './usage-budget'
 
 const execFileAsync = promisify(execFile)
 
 export interface CodexCliOptions {
   model?: string
   timeoutMs?: number
+  maxOutputTokens?: number
 }
 
 export interface CodexCliResult<T = unknown> {
@@ -37,7 +39,10 @@ export async function codexPrompt(
   if (process.env.MIDOR_ENABLE_EXPERIMENTAL_CLI !== '1') {
     return { success: false, error: 'Experimental Codex CLI bridge is disabled.' }
   }
-  const { model, timeoutMs = 120_000 } = options
+  const { model, timeoutMs = 120_000, maxOutputTokens = 4096 } = options
+
+  await reserveUsage('ai_requests', 1, 'codex-cli')
+  await reserveUsage('ai_output_tokens', maxOutputTokens, 'codex-cli')
 
   // Write output to a temp file so we can capture the model's final message cleanly
   const outFile = join(tmpdir(), `codex-out-${randomUUID()}.txt`)

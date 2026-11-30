@@ -106,18 +106,20 @@ Ver guía completa: **[UPDATES.md](./UPDATES.md)**.
 
 Resumen: GitHub Releases + `latest.json` firmado. La app muestra un banner y puede instalar sola.
 
-```bash
-export TAURI_SIGNING_PRIVATE_KEY_PATH="$HOME/.tauri/midor.key"
-# bump version en package.json + tauri.conf.json
-npm run tauri:build
-node scripts/publish-release-manifest.mjs 0.2.0
-gh release create v0.2.0 …   # el script imprime el comando
-```
+La publicación local está retirada. `npm run tauri:build` sirve únicamente para
+un smoke local y no autoriza subir sus artefactos. Los comandos históricos
+`desktop:release` y `desktop:release-manifest` fallan cerrado.
+
+El único publicador es `.github/workflows/release-desktop.yml`: exige CI y
+Canary verdes para el SHA exacto de `main`, construye Intel y Apple Silicon y
+verifica firma Developer ID, Gatekeeper, notarización, stapling y firma del
+updater antes de crear un release inmutable. Las credenciales Apple se cargan
+solo en ese workflow protegido.
 
 ## Limitaciones actuales
 
-- Firmado / notarización Apple: no incluido (Gatekeeper pedirá “Abrir de todos modos” la primera vez).
-- El DMG es por arquitectura del host (M1/M2/M3 → arm64) salvo que buildees con `MIDOR_FETCH_ALL_NODE=1` y targets cruzados.
+- Un build local no es distribuible: carece de los gates remotos y puede ser de una sola arquitectura.
+- Un release público falla si no puede firmarse y notarizarse; no existe bypass “Abrir de todos modos”.
 - Universo 3D usa WebView del sistema (funciona; probar en macOS 12+).
 - Auto-update requiere repo con Releases públicos (o al menos assets descargables) y la clave privada al buildear.
 

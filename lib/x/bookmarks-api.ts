@@ -3,6 +3,7 @@
  * GET https://api.x.com/2/users/{id}/bookmarks
  * Rate limit: 180 requests / 15 min / user (documentado).
  */
+import { reserveUsage } from '@/lib/usage-budget'
 
 export type XBookmarkTweet = {
   id: string
@@ -95,6 +96,12 @@ export async function fetchBookmarksPage(opts: FetchBookmarksOptions): Promise<B
     'media.fields': 'type,url,preview_image_url',
   })
   if (opts.paginationToken) params.set('pagination_token', opts.paginationToken)
+
+  // Injected/mock transports do not consume an external quota. Every real X
+  // page is reserved durably before the paid request leaves the process.
+  if (!opts.fetchImpl && !opts.baseUrl) {
+    await reserveUsage('x_api_requests', 1, 'x-bookmarks')
+  }
 
   const url = `${base}/2/users/${encodeURIComponent(opts.userId)}/bookmarks?${params}`
   const res = await fetchFn(url, {

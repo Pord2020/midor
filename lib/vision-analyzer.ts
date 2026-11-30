@@ -4,6 +4,8 @@ import { getCliAvailability, claudePrompt, modelNameToCliAlias } from '@/lib/cla
 import { getCodexCliAvailability, codexPrompt } from '@/lib/codex-cli'
 import { getActiveModel, getProvider } from '@/lib/settings'
 import { AIClient } from '@/lib/ai-client'
+import { fetchPublicBuffer } from '@/lib/safe-fetch'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 
 export { getActiveModel } from '@/lib/settings'
 
@@ -23,22 +25,18 @@ async function fetchImageAsBase64(
   url: string,
 ): Promise<{ data: string; mediaType: AllowedMediaType } | null> {
   try {
-    const res = await fetch(url, {
+    const res = await fetchPublicBuffer(url, {
+      maxBytes: MAX_IMAGE_BYTES,
+      timeoutMs: 4_000,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
         Referer: 'https://twitter.com/',
       },
-      signal: AbortSignal.timeout(4000),
     })
-    if (!res.ok) return null
-    const buffer = await res.arrayBuffer()
+    const buffer = res.body
     if (buffer.byteLength < 500) return null // skip tiny/broken responses
-    if (buffer.byteLength > MAX_IMAGE_BYTES) {
-      console.warn(`[vision] skipping oversized image (${Math.round(buffer.byteLength / 1024)}KB): ${url.slice(0, 80)}`)
-      return null
-    }
-    const mediaType = guessMediaType(url, res.headers.get('content-type'))
-    return { data: Buffer.from(buffer).toString('base64'), mediaType }
+    const mediaType = guessMediaType(res.finalUrl, res.contentType)
+    return { data: buffer.toString('base64'), mediaType }
   } catch {
     return null
   }
@@ -83,7 +81,7 @@ async function analyzeImageViaCli(imageUrl: string): Promise<string> {
 
   if (provider === 'openai') {
     if (!(await getCodexCliAvailability())) return ''
-    const result = await codexPrompt(urlPrompt, { timeoutMs: 60_000 })
+    const result = await codexPrompt(urlPrompt, { timeoutMs: 60_000, maxOutputTokens: 2048 })
     if (!result.success || !result.data) return ''
     const jsonMatch = result.data.match(/\{[\s\S]*\}/)
     if (!jsonMatch) return ''
@@ -92,7 +90,7 @@ async function analyzeImageViaCli(imageUrl: string): Promise<string> {
     if (!(await getCliAvailability())) return ''
     const model = await getActiveModel()
     const cliModel = modelNameToCliAlias(model)
-    const result = await claudePrompt(urlPrompt, { model: cliModel, timeoutMs: 60_000 })
+    const result = await claudePrompt(urlPrompt, { model: cliModel, timeoutMs: 60_000, maxOutputTokens: 2048 })
     if (!result.success || !result.data) return ''
     const jsonMatch = result.data.match(/\{[\s\S]*\}/)
     if (!jsonMatch) return ''
@@ -138,7 +136,7 @@ async function analyzeImageWithRetry(
     JSON.parse(jsonMatch[0]) // throws if invalid
     return jsonMatch[0]
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err)
+    const errMsg = redactDiagnostic(err)
     // Never retry client errors (4xx) — bad request, invalid image, too large, etc.
     const isClientError = errMsg.includes('400') || errMsg.includes('401') || errMsg.includes('403') || errMsg.includes('422')
     const isRetryable =
@@ -399,7 +397,7 @@ export async function enrichBatchSemanticTags(
   // Optional local CLI bridge (disabled unless explicitly enabled).
   if (provider === 'openai') {
     if (await getCodexCliAvailability()) {
-      const result = await codexPrompt(prompt, { timeoutMs: 90_000 })
+      const result = await codexPrompt(prompt, { timeoutMs: 90_000, maxOutputTokens: 4096 })
       if (result.success && result.data) {
         try { return parseResponse(result.data) }
         catch { console.warn('[enrich] Codex CLI response parse failed, falling back to SDK') }
@@ -410,7 +408,7 @@ export async function enrichBatchSemanticTags(
       const model = await getActiveModel()
       const cliModel = modelNameToCliAlias(model)
 
-      const result = await claudePrompt(prompt, { model: cliModel, timeoutMs: 90_000 })
+      const result = await claudePrompt(prompt, { model: cliModel, timeoutMs: 90_000, maxOutputTokens: 4096 })
       if (result.success && result.data) {
         try { return parseResponse(result.data) }
         catch { console.warn('[enrich] CLI response parse failed, falling back to SDK') }
@@ -438,7 +436,7 @@ export async function enrichBatchSemanticTags(
       if (results.length > 0) return results
       console.warn(`[enrich] no JSON array in response (attempt ${attempt + 1})`)
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err)
+      const errMsg = redactDiagnostic(err)
       console.warn(`[enrich] batch failed (attempt ${attempt + 1}): ${errMsg.slice(0, 120)}`)
       const isClientError = errMsg.includes('400') || errMsg.includes('401') || errMsg.includes('403') || errMsg.includes('422')
       if (isClientError || attempt >= ENRICH_RETRY_DELAYS.length) break

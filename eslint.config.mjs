@@ -26,6 +26,8 @@ const eslintConfig = defineConfig([
     "test-results/**",
     "src-tauri/resources/**",
     "src-tauri/target/**",
+    // Separate nested landing repository; it has its own lint/build gates.
+    "landing/**",
     // Prisma client generated — not maintained source (narrow exclusion).
     "app/generated/**",
   ]),

@@ -24,6 +24,12 @@ docker compose up --build
 
 App is available at **http://localhost:3000**
 
+El compose publica únicamente en `127.0.0.1` y exige
+`MIDOR_USERNAME`/`MIDOR_PASSWORD`. Para acceso LAN o Internet, termina TLS en
+un reverse proxy del host, define un origen HTTPS exacto en
+`MIDOR_ALLOWED_ORIGINS` y reenvía a `127.0.0.1:3000`. El contenedor rechaza
+cualquier bind no local; no existe un flag declarativo que simule HTTPS.
+
 On subsequent starts (no code changes):
 
 ```bash
@@ -39,6 +45,10 @@ The `docker/.env` file is loaded automatically by Compose and is gitignored — 
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | Yes | SQLite path inside the container. Keep as `file:/data/dev.db` |
+| `MIDOR_USERNAME` | Yes | Usuario de Basic Auth para toda la app |
+| `MIDOR_PASSWORD` | Yes | Contraseña larga y única de Basic Auth |
+| `MIDOR_BIND_ADDRESS` | No | Fijo en `127.0.0.1`; cualquier otro valor falla cerrado |
+| `MIDOR_ALLOWED_ORIGINS` | Remote only | Orígenes HTTPS exactos, separados por coma |
 | `ANTHROPIC_API_KEY` | No* | Regular Anthropic API key — get one at console.anthropic.com |
 | `ANTHROPIC_BASE_URL` | No | Override to point at a local proxy |
 
@@ -100,11 +110,13 @@ The volume persists across `docker compose down` and restarts. Your bookmarks ar
 **To back up the database:**
 
 ```bash
-docker run --rm \
-  -v siftly_docker_siftly_data:/data \
-  -v $(pwd):/backup \
-  alpine cp /data/dev.db /backup/siftly-backup.db
+docker compose exec app npm run db:backup -- \
+  --db /data/dev.db --out /data/backups --keep 14
 ```
+
+The command uses SQLite `VACUUM INTO`, verifies the copy, and applies retention
+without copying a live WAL database byte-for-byte. To restore, stop the app and
+use the verified restore command documented in `docs/ops/BACKUP-RESTORE.md`.
 
 **To wipe everything and start fresh:**
 

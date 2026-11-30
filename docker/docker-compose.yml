@@ -6,9 +6,14 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      MIDOR_USERNAME: "${MIDOR_USERNAME:?Define MIDOR_USERNAME in docker/.env}"
+      MIDOR_PASSWORD: "${MIDOR_PASSWORD:?Define MIDOR_PASSWORD in docker/.env}"
+      MIDOR_BIND_ADDRESS: "127.0.0.1"
     volumes:
       - siftly_data:/data
     restart: unless-stopped

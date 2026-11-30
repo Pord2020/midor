@@ -66,10 +66,10 @@ Progreso SRS sigue en `LearningCard` (solo SQLite).
 
 | Clave | Dónde |
 |-------|--------|
-| `X_OAUTH_CLIENT_ID` | Setting o env (config) |
-| `X_OAUTH_CLIENT_SECRET` | secrets.env / Setting server-side |
+| `X_OAUTH_CLIENT_ID` | `secrets.env` o env de proceso |
+| `X_OAUTH_CLIENT_SECRET` | `secrets.env` o env de proceso |
 | `X_ACCESS_TOKEN` / `X_REFRESH_TOKEN` | **solo** secrets.env / keychain abstraction |
-| OAuth `state` + PKCE verifier | cookie httpOnly corta o Setting temporal con TTL |
+| OAuth `state` + PKCE verifier | SQLite temporal con TTL; no contiene tokens reutilizables |
 
 ## 4. Flujos
 

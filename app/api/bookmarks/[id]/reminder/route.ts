@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
+import { internalApiError } from '@/lib/api-error'
 
 export async function GET(
   _request: NextRequest,
@@ -22,10 +23,7 @@ export async function GET(
       reminderNote: bookmark.reminderNote,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch reminder' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.reminder.get', err, 'No se pudo cargar el recordatorio.')
   }
 }
 
@@ -68,10 +66,7 @@ export async function PUT(
       reminderNote: updated.reminderNote,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to set reminder' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.reminder.put', err, 'No se pudo guardar el recordatorio.')
   }
 }
 
@@ -96,9 +91,6 @@ export async function DELETE(
       reminderNote: updated.reminderNote,
     })
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to clear reminder' },
-      { status: 500 }
-    )
+    return internalApiError('bookmarks.reminder.delete', err, 'No se pudo eliminar el recordatorio.')
   }
 }

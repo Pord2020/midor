@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { redactDiagnostic } from '@/lib/redact-diagnostic'
 import prisma from '@/lib/db'
 
 /**
@@ -26,7 +27,7 @@ export async function POST() {
     try {
       await step()
     } catch (e) {
-      console.warn('[reset-index] step skipped:', e)
+      console.warn(`[reset-index] step skipped ${redactDiagnostic(e)}`)
     }
   }
 

@@ -4,6 +4,7 @@
  * The lookup is intentionally read-only: one Post lookup plus at most one
  * recent-search page for the conversation. No cookies or internal GraphQL.
  */
+import { reserveUsage } from '@/lib/usage-budget'
 
 export const X_CONVERSATION_MAX_POSTS = 25
 export const X_PUBLIC_POST_READ_USD = 0.005
@@ -341,6 +342,7 @@ export async function enrichXConversation(
   const rootParams = new URLSearchParams({ 'tweet.fields': fields })
   let rootResult: { response: Response; data: RawPost[] }
   try {
+    if (!options.fetchImpl && !options.baseUrl) await reserveUsage('x_api_requests', 1, 'x-post')
     rootResult = await fetchPosts(
       `${baseUrl}/2/tweets/${parsed.postId}?${rootParams}`,
       options.accessToken,
@@ -381,6 +383,7 @@ export async function enrichXConversation(
   let conversationAccess: XConversationEnrichment['conversationAccess'] = 'unavailable'
   let limitation: string | null = null
   try {
+    if (!options.fetchImpl && !options.baseUrl) await reserveUsage('x_api_requests', 1, 'x-conversation')
     const search = await fetchPosts(
       `${baseUrl}/2/tweets/search/recent?${searchParams}`,
       options.accessToken,

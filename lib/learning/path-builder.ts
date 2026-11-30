@@ -9,6 +9,7 @@ import prisma from '@/lib/db'
 import { buildLearningPath } from '@/lib/learning/path'
 import {
   assertNoIssues,
+  assertSafeFamilyKey,
   isStaleGenerating,
   validatePathSteps,
   type PathStepInput,
@@ -130,6 +131,7 @@ export async function buildPathFromSeeds(opts: BuildPathOptions) {
     level: opts.level,
     goalId: opts.goalId,
   })
+  assertSafeFamilyKey(familyKey)
 
   // Concurrent / identical request: reuse ready or wait-on generating
   const latest = await prisma.learningPath.findFirst({

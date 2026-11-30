@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/db'
 import { exportToObsidianZip, ExportableBookmark, exportToVault } from '@/lib/export-obsidian'
 import { resolveAllowedVaultPath } from '@/lib/vault-paths'
+import { internalApiError } from '@/lib/api-error'
 
 const BOOKMARK_INCLUDE = {
   categories: {
@@ -168,10 +169,6 @@ export async function POST(request: NextRequest): Promise<Response> {
       },
     })
   } catch (err) {
-    console.error('Obsidian export error:', err)
-    return NextResponse.json(
-      { error: `Export failed: ${err instanceof Error ? err.message : String(err)}` },
-      { status: 500 }
-    )
+    return internalApiError('export-obsidian', err, 'No pudimos preparar la exportación.')
   }
 }
